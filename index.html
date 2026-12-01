@@ -77,6 +77,8 @@ summary{cursor:pointer;color:var(--muted)}
 .step ol.steps{padding-left:20px;margin:8px 0;font-size:14px}
 .step ol.steps li{margin:5px 0}
 .ver{font-size:12px;color:var(--muted);margin:28px 0 0}
+.choices{display:grid;gap:6px;margin-top:8px}
+.choices button{text-align:left;font-weight:400}
 .autorow{flex-wrap:nowrap}
 .autorow input{flex:1;min-width:0}
 .devline{font-size:14px;color:var(--muted);margin:-12px 0 20px}
@@ -127,6 +129,7 @@ a{color:var(--ref)}
     <h1>Closure order to map</h1>
     <p class="lede">Turn the map attached to a closed-area order into a boundary on Google My Maps or Google Earth. Each step has instructions for your device.</p>
     <p class="devline">Instructions for <b id="devName">your device</b> · <button class="link" id="bDevice" type="button">change</button></p>
+    <div class="row" id="newTop" style="margin:-6px 0 18px" hidden><button type="button" class="bNew">Start a new order</button></div>
 
     <section class="step" id="s1">
       <h2><span class="num">1</span>Open the order</h2>
@@ -208,7 +211,9 @@ a{color:var(--ref)}
           <input type="text" id="autoWhere" dir="auto" placeholder="e.g. Taybeh, Ramallah" aria-label="Village, area or coordinates">
           <button id="bFind" type="button">Find automatically</button>
         </div>
+        <div class="row" style="margin-top:8px"><button id="bAlign" type="button">Line up by hand on the satellite image</button></div>
         <div class="status" id="autoStatus" hidden></div>
+        <div class="choices" id="autoChoices" hidden></div>
         <label class="row" id="satRow" style="margin:8px 0 12px;font-size:14px;gap:6px" hidden><input type="checkbox" id="showSat"> Show the satellite image over the order</label>
         <p class="note">Or place points by hand:</p>
       </div>
@@ -294,8 +299,9 @@ a{color:var(--ref)}
         <p><b>No Import in My Maps:</b> <span data-os="windows mac">make sure you are inside a map, with the panel open.</span><span data-os="android iphone">switch on the desktop version of the site (step 5).</span></p>
         <p>The boundary is as accurate as the order’s map and your reference points, usually within a few tens of metres.</p>
       </div></details>
+      <div class="row" id="newEnd" style="margin-top:16px" hidden><button type="button" class="bNew primary">Done – start a new order</button></div>
     </section>
-    <p class="ver">Version 8 · 1 Dec 2026</p>
+    <p class="ver">Version 11 · 1 Dec 2026</p>
   </aside>
 
   <main class="work" id="work">
@@ -311,6 +317,15 @@ a{color:var(--ref)}
       <button id="tRef">Add reference point</button>
       <button id="tDraw">Draw area</button>
       <button id="tBox">Search box</button>
+    </div>
+    <div class="tools" id="alignTools" hidden>
+      <button id="aSmaller" type="button">− Smaller</button>
+      <button id="aBigger" type="button">+ Bigger</button>
+      <button id="aRotL" type="button" aria-label="Turn left">↺</button>
+      <button id="aRotR" type="button" aria-label="Turn right">↻</button>
+      <button id="aFade" type="button">See-through</button>
+      <button id="aDone" type="button" class="primary">Done</button>
+      <button id="aCancel" type="button">Cancel</button>
     </div>
     <div class="zoom" id="zoomBox" hidden>
       <button id="zOut" aria-label="Zoom out">−</button>
@@ -1025,7 +1040,7 @@ async function loadFile(file) {
   } catch (err) {
     var msg = (err && err.message) || 'This file could not be opened.';
     var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
-    note(fn, msg + ' [v8' + (det ? ' · ' + det : '') + ']', 'bad');
+    note(fn, msg + ' [v11' + (det ? ' · ' + det : '') + ']', 'bad');
   }
 }
 // Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
@@ -1209,7 +1224,7 @@ function draw() {
   if (S.sat && S.sat.page === S.page && $('showSat').checked) {
     var M = S.sat.M;
     ctx.save(); ctx.transform(M[0], M[3], M[1], M[4], M[2], M[5]);
-    ctx.globalAlpha = 0.6; ctx.drawImage(S.sat.canvas, 0, 0); ctx.restore();
+    ctx.globalAlpha = S.satAlpha || 0.6; ctx.drawImage(S.sat.canvas, 0, 0); ctx.restore();
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (S.sat && S.sat.page === S.page && $('showSat').checked) {
@@ -1285,14 +1300,16 @@ var hints = {
   edit: 'Drag to move around, scroll or pinch to zoom. Drag a corner to adjust the outline.',
   ref: 'Click the exact spot on the order for this reference point.',
   draw: 'Click to place corners. Click the first corner to close the area. Esc cancels.',
-  box: 'Drag a box around the map. Only markings inside it will be used.'
+  box: 'Drag a box around the map. Only markings inside it will be used.',
+  align: 'Drag the satellite image until its roads and buildings lie on the order’s map. Use Smaller, Bigger and the turn buttons (hold to repeat); pinch or scroll to zoom the view.'
 };
 function setMode(m) {
   S.mode = m; if (m !== 'draw') S.draw = [];
   [['tEdit', 'edit'], ['tRef', 'ref'], ['tDraw', 'draw'], ['tBox', 'box']].forEach(function (x) { $(x[0]).classList.toggle('pressed', x[1] === m); });
   $('bDraw').classList.toggle('pressed', m === 'draw'); $('bBox').classList.toggle('pressed', m === 'box'); $('bAddRef').classList.toggle('pressed', m === 'ref');
   $('hint').textContent = S.page >= 0 ? hints[m] : '';
-  cv.style.cursor = m === 'edit' ? 'grab' : 'crosshair';
+  cv.style.cursor = m === 'edit' || m === 'align' ? 'grab' : 'crosshair';
+  if (S.page >= 0) { $('tools').hidden = m === 'align'; $('alignTools').hidden = m !== 'align'; }
   draw();
 }
 $('tEdit').addEventListener('click', function () { setMode('edit'); });
@@ -1333,7 +1350,8 @@ cv.addEventListener('pointerdown', function (e) {
     return;
   }
   drag = { type: 'pan', sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false, before: null };
-  if (S.mode === 'edit') {
+  if (S.mode === 'align') drag.type = 'sat';
+  else if (S.mode === 'edit') {
     var r = hitRef(p), v, m;
     if (r >= 0) { drag.type = 'ref'; drag.i = r; drag.before = JSON.stringify({ polys: S.polys, refs: S.refs }); }
     else if ((v = hitVertex(p))) { drag.type = 'vertex'; drag.v = v; S.sel = v; drag.before = true; updateSel(); }
@@ -1365,6 +1383,7 @@ cv.addEventListener('pointermove', function (e) {
   if (!drag.moved) return;
   var ip = toI(p);
   if (drag.type === 'pan') { S.v.tx += p.x - drag.lx; S.v.ty += p.y - drag.ly; }
+  else if (drag.type === 'sat' && S.sat) { S.sat.M[2] += (p.x - drag.lx) / S.v.s; S.sat.M[5] += (p.y - drag.ly) / S.v.s; }
   else if (drag.type === 'vertex') { var q = S.polys[drag.v.p][drag.v.i]; q.x = ip.x; q.y = ip.y; }
   else if (drag.type === 'ref') { S.refs[drag.i].x = ip.x; S.refs[drag.i].y = ip.y; }
   else if (drag.type === 'box') { S.boxDraft.x1 = ip.x; S.boxDraft.y1 = ip.y; }
@@ -1486,6 +1505,7 @@ var current = { tr: null, kml: '' };
 function update() {
   updateSel();
   var hasPage = S.page >= 0, hasPoly = S.polys.length > 0;
+  $('newTop').hidden = !hasPage; $('newEnd').hidden = !hasPage;
   var tr = null, valid = S.refs.filter(function (r) { return r.lat != null; });
   if (valid.length >= 2) { tr = Core.georef(S.refs); if (tr && tr.error) tr = null; }
   current.tr = tr;
@@ -1507,6 +1527,7 @@ function update() {
   if (!hasPage) note(gs, '');
   else if (valid.length < 2) note(gs, valid.length ? 'Add one more point with coordinates.' : 'Add at least two points. Three or more lets the tool check them against each other.');
   else if (!tr) note(gs, 'Two points are at the same spot on the order. Move one of them.', 'bad');
+  else if (S.refs.filter(function (r) { return r.lat != null; }).every(function (r) { return r.hand; })) note(gs, 'Placed by lining up the satellite image by hand. The result is as accurate as the lining up: check it with the satellite image shown.', 'ok');
   else if (!tr.checkable) note(gs, 'Placed using two points (' + tr.scale.toFixed(1) + ' m per image pixel). Add a third point so mistakes show up.', 'warn');
   else {
     var worst = Math.max.apply(null, tr.residuals);
@@ -1693,14 +1714,79 @@ function grayOf(canvas, x0, y0, w, h) {
   for (var i = 0, p = 0; i < w * h; i++, p += 4) o[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
   return { data: o, w: w, h: h };
 }
+// Spelling variants for Arabic place names written in Latin letters:
+// "elmarajim" -> "el marajim", "al-marajim", "marajim"; "khirbet" <-> "khirbat"; district dropped.
+function placeVariants(text) {
+  var out = [], add = function (q) { q = q.replace(/\s+/g, ' ').trim(); if (q && out.indexOf(q) < 0) out.push(q); };
+  add(text);
+  var first = text.split(',')[0].trim(); add(first);
+  [text, first].forEach(function (t) {
+    var w = t.toLowerCase().replace(/[‘’'`]/g, '');
+    w = w.replace(/\b(el|al|il)(?=[a-z]{4,})/g, '$1 ');                     // elmarajim -> el marajim
+    var core = w.replace(/\b(khirbet|khirbat|khirbit|kherbet|kh\.?)\s+/g, '').replace(/\b(al|el|il|at|et|ad|ed|ar|er|as|es|ash|esh|ath|az|ez)[\s-]+/g, '');
+    var hadKh = /\b(khirbet|khirbat|khirbit|kherbet|kh\.?)(\s|$)/.test(w);
+    add(w); add(w.replace(/\b(el|il)[\s-]+/g, 'al-')); if (hadKh) { add(w.replace(/\bkhirbet\b/g, 'khirbat')); add('khirbet ' + core); } add(core);
+  });
+  // "taybeh ramallah": the last word is often the district
+  var words = text.trim().split(/\s+/);
+  var rest = words.slice(0, -1).join(' ');
+  if (text.indexOf(',') < 0 && words.length >= 2 && !/^(khirbet|khirbat|khirbit|kherbet|kh\.?|al|el|il)$/i.test(rest)) add(rest);
+  return out.slice(0, 9);
+}
+var WB = { s: 29.4, w: 34.2, n: 33.4, e: 35.95 };   // Israel and the West Bank
+function inWB(lat, lng) { return lat >= WB.s && lat <= WB.n && lng >= WB.w && lng <= WB.e; }
+async function photon(q) {
+  var r = await fetch('https://photon.komoot.io/api/?limit=6&lang=en&bbox=' + [WB.w, WB.s, WB.e, WB.n].join(',') + '&q=' + encodeURIComponent(q));
+  if (!r.ok) throw new Error('photon');
+  var j = await r.json();
+  return (j.features || []).map(function (f) {
+    var pr = f.properties || {}, c = f.geometry.coordinates;
+    return { lat: c[1], lng: c[0], name: [pr.name, pr.city || pr.county, pr.state].filter(Boolean).join(', ') };
+  });
+}
+async function nominatim(q) {
+  var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=6&accept-language=en&viewbox=' + [WB.w, WB.n, WB.e, WB.s].join(',') + '&bounded=1&q=' + encodeURIComponent(q));
+  if (!r.ok) throw new Error('nominatim');
+  return (await r.json()).map(function (x) { return { lat: +x.lat, lng: +x.lon, name: x.display_name.split(',').slice(0, 3).join(',') }; });
+}
+function choosePlace(cands) {
+  return new Promise(function (resolve, reject) {
+    var box = $('autoChoices'); box.innerHTML = ''; box.hidden = false;
+    note($('autoStatus'), 'Several places match. Choose the right one:');
+    cands.forEach(function (c) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = c.name;
+      b.addEventListener('click', function () { box.hidden = true; box.innerHTML = ''; resolve(c); });
+      box.appendChild(b);
+    });
+    var x = document.createElement('button'); x.type = 'button'; x.textContent = 'None of these';
+    x.addEventListener('click', function () { box.hidden = true; box.innerHTML = ''; reject(new Error('Try another spelling, or paste coordinates of a spot on the map (right-click it in Google Maps and copy the numbers).')); });
+    box.appendChild(x);
+  });
+}
+var placeCache = {};
 async function findPlace(text) {
   var ll = Core.parseLatLng(text);
   if (ll && ll.lat != null) return { lat: ll.lat, lng: ll.lng, name: ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5) };
-  var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ps,il&accept-language=en&q=' + encodeURIComponent(text));
-  if (!r.ok) throw new Error('The place search is not answering. Paste coordinates of a spot on the map instead.');
-  var j = await r.json();
-  if (!j.length) throw new Error('No place called “' + text + '” was found. Try another spelling, add the district, or paste coordinates.');
-  return { lat: +j[0].lat, lng: +j[0].lon, name: j[0].display_name };
+  if (placeCache[text]) return placeCache[text];
+  var found = [], answered = false, vs = placeVariants(text);
+  for (var i = 0; i < vs.length && !found.length; i++) {
+    for (var e = 0; e < 2 && !found.length; e++) {
+      try {
+        if (e === 1) await new Promise(function (r) { setTimeout(r, 1100); });   // Nominatim asks for at most one search a second
+        var res = e === 0 ? await photon(vs[i]) : await nominatim(vs[i]);
+        answered = true;
+        found = res.filter(function (c) { return inWB(c.lat, c.lng); });
+      } catch (err) { /* try the other service / next spelling */ }
+    }
+  }
+  if (!answered) throw new Error('The place search is not answering. Paste coordinates of a spot on the map instead.');
+  if (!found.length) throw new Error('No place called “' + text + '” was found in the map data. Small hamlets are often missing or spelled differently. Try the nearest village, or paste coordinates of a spot on the map.');
+  // drop near-duplicates (same place from both services)
+  var uniq = [];
+  found.forEach(function (c) { if (!uniq.some(function (u) { return Math.hypot(u.lat - c.lat, u.lng - c.lng) < 0.01; })) uniq.push(c); });
+  var place = uniq.length === 1 ? uniq[0] : await choosePlace(uniq.slice(0, 5));
+  placeCache[text] = place;
+  return place;
 }
 function pickSpread(idx, src) {
   // up to 5 inliers spread over the map: nearest to each corner of their bounding box, plus the centre
@@ -1721,7 +1807,7 @@ $('bFind').addEventListener('click', async function () {
   if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
   btn.disabled = true;
   try {
-    note(st, 'Finding the place…');
+    note(st, 'Finding the place (trying several spellings if needed)…');
     var place = await findPlace(text);
     note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
     var mos = await satMosaic(place.lat, place.lng, 4500, 15);
@@ -1739,7 +1825,7 @@ $('bFind').addEventListener('click', async function () {
     var ox = Math.floor(pb.x0 / k), oy = Math.floor(pb.y0 / k), ow = Math.min(p.w - ox, Math.ceil((pb.x1 - pb.x0) / k)), oh = Math.min(p.h - oy, Math.ceil((pb.y1 - pb.y0) / k));
     var order = grayOf(p.canvas, ox, oy, ow, oh), sat = grayOf(mos.canvas, 0, 0, mos.canvas.width, mos.canvas.height);
     var res = Match.match(cv, order, sat, { widths: [350, 550, 850, 1200] });
-    if (!res || res.inliers.length < 12) throw new Error('The map could not be matched to the satellite image' + (res ? ' (only ' + res.inliers.length + ' matching features)' : '') + '. Check the place, or place points by hand.');
+    if (!res || res.inliers.length < 12) throw new Error('The map could not be matched to the satellite image' + (res ? ' (only ' + res.inliers.length + ' matching features)' : '') + '. Check the place, or use “Line up by hand on the satellite image”.');
     // reference points from well-spread matching features
     S.refs = S.refs.filter(function (r) { return !r.auto; });
     pickSpread(res.inliers, res.src).forEach(function (kk) {
@@ -1752,10 +1838,126 @@ $('bFind').addEventListener('click', async function () {
     S.sat = { page: S.page, canvas: mos.canvas, M: [inv[0], inv[1], inv[2] + ox, inv[3], inv[4], inv[5] + oy] };
     $('satRow').hidden = false; $('showSat').checked = true;
     snapshot(); renderRefs(); update();
+    S.sat.x0 = mos.x0; S.sat.y0 = mos.y0; S.sat.z = mos.z; S.sat.place = text;
     note(st, 'Matched, with ' + res.inliers.length + ' features agreeing. The satellite image is now shown over the order: check that roads and buildings line up, then turn it off.', 'ok');
   } catch (err) {
     note(st, (err && err.message) || 'Automatic placement failed. Place points by hand.', 'bad');
   } finally { btn.disabled = false; }
+});
+
+/* ---------- line up by hand on the satellite image ---------- */
+var alignPrev = null;
+function satAbout() { return toI({ x: cw / 2, y: ch / 2 }); }
+function satScale(f) {
+  if (!S.sat) return; var M = S.sat.M, P = satAbout();
+  S.sat.M = [M[0] * f, M[1] * f, P.x + f * (M[2] - P.x), M[3] * f, M[4] * f, P.y + f * (M[5] - P.y)]; draw();
+}
+function satRotate(deg) {
+  if (!S.sat) return; var M = S.sat.M, P = satAbout(), c = Math.cos(deg * Math.PI / 180), sn = Math.sin(deg * Math.PI / 180);
+  var tx = M[2] - P.x, ty = M[5] - P.y;
+  S.sat.M = [c * M[0] - sn * M[3], c * M[1] - sn * M[4], P.x + c * tx - sn * ty, sn * M[0] + c * M[3], sn * M[1] + c * M[4], P.y + sn * tx + c * ty]; draw();
+}
+function holdRepeat(btn, fn) {
+  var t1 = null, t2 = null;
+  function stop() { clearTimeout(t1); clearInterval(t2); t1 = t2 = null; }
+  btn.addEventListener('pointerdown', function (e) { e.preventDefault(); fn(); stop(); t1 = setTimeout(function () { t2 = setInterval(fn, 90); }, 350); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { btn.addEventListener(ev, stop); });
+  btn.addEventListener('click', function (e) { if (e.detail === 0) fn(); });   // keyboard
+}
+holdRepeat($('aSmaller'), function () { satScale(1 / 1.025); });
+holdRepeat($('aBigger'), function () { satScale(1.025); });
+holdRepeat($('aRotL'), function () { satRotate(-0.5); });
+holdRepeat($('aRotR'), function () { satRotate(0.5); });
+$('aFade').addEventListener('click', function () { var a = S.satAlpha || 0.6; S.satAlpha = a > 0.5 ? 0.35 : a > 0.25 ? 0.15 : 0.75; draw(); });
+function startAlign() {
+  alignPrev = S.sat ? { M: S.sat.M.slice(), had: S.sat.had !== false } : null;
+  $('showSat').checked = true; $('satRow').hidden = false; S.satAlpha = S.satAlpha || 0.6;
+  setMode('align');
+  if (window.matchMedia('(max-width:820px)').matches) work.scrollIntoView({ behavior: 'smooth' });
+}
+$('aCancel').addEventListener('click', function () {
+  if (S.sat && alignPrev) S.sat.M = alignPrev.M;
+  if (S.sat && S.sat.fresh) { S.sat = null; $('satRow').hidden = true; $('showSat').checked = false; }
+  setMode('edit');
+});
+$('aDone').addEventListener('click', function () {
+  if (!S.sat) { setMode('edit'); return; }
+  var M = S.sat.M, det = M[0] * M[4] - M[1] * M[3];
+  function toMos(x, y) { var u = x - M[2], v = y - M[5]; return [(M[4] * u - M[1] * v) / det, (-M[3] * u + M[0] * v) / det]; }
+  // reference points at the corners and centre of the outline (or of the visible map)
+  var b;
+  if (S.polys.length) {
+    var all = [].concat.apply([], S.polys), xs = all.map(function (q) { return q.x; }), ys = all.map(function (q) { return q.y; });
+    b = { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  } else { var a0 = toI({ x: cw * 0.2, y: ch * 0.2 }), a1 = toI({ x: cw * 0.8, y: ch * 0.8 }); b = { x0: a0.x, y0: a0.y, x1: a1.x, y1: a1.y }; }
+  S.refs = S.refs.filter(function (r) { return !r.auto; });
+  [[b.x0, b.y0], [b.x1, b.y0], [b.x0, b.y1], [b.x1, b.y1], [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]].forEach(function (pt) {
+    var mp = toMos(pt[0], pt[1]), ll = pxLatLng(S.sat.x0 + mp[0], S.sat.y0 + mp[1], S.sat.z);
+    S.refs.push({ x: pt[0], y: pt[1], lat: ll.lat, lng: ll.lng, text: ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6), auto: true, hand: true });
+  });
+  S.sat.fresh = false;
+  snapshot(); renderRefs(); setMode('edit'); update();
+  note($('autoStatus'), 'Placed by lining up by hand. The satellite image stays shown so you can check the result; turn it off when done.', 'ok');
+});
+$('bAlign').addEventListener('click', async function () {
+  var st = $('autoStatus'), btn = $('bAlign'), text = $('autoWhere').value.trim(), p = S.pages[S.page];
+  if (!p) { note(st, 'Open the order first.', 'warn'); return; }
+  if (S.sat && S.sat.page === S.page && (!text || text === S.sat.place)) { note(st, ''); startAlign(); return; }
+  if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
+  btn.disabled = true;
+  try {
+    note(st, 'Finding the place…');
+    var place = await findPlace(text);
+    note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
+    var mos = await satMosaic(place.lat, place.lng, 4500, 15);
+    // first guess: the place sits at the middle of the outline, which is taken to be about 2 km across
+    var cx = p.w / 2, cy = p.h / 2, span = Math.min(p.w, p.h) / 2;
+    if (S.polys.length) {
+      var all = [].concat.apply([], S.polys), xs = all.map(function (q) { return q.x; }), ys = all.map(function (q) { return q.y; });
+      cx = (Math.min.apply(null, xs) + Math.max.apply(null, xs)) / 2; cy = (Math.min.apply(null, ys) + Math.max.apply(null, ys)) / 2;
+      span = Math.max(Math.max.apply(null, xs) - Math.min.apply(null, xs), Math.max.apply(null, ys) - Math.min.apply(null, ys));
+    }
+    var mpp = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, mos.z), k = span / (2000 / mpp);
+    var c = worldPx(place.lat, place.lng, mos.z), mx = c.x - mos.x0, my = c.y - mos.y0;
+    S.sat = { page: S.page, canvas: mos.canvas, M: [k, 0, cx - k * mx, 0, k, cy - k * my], x0: mos.x0, y0: mos.y0, z: mos.z, place: text, fresh: true };
+    note(st, '');
+    startAlign();
+  } catch (err) {
+    note(st, (err && err.message) || 'The satellite image could not be loaded.', 'bad');
+  } finally { btn.disabled = false; }
+});
+
+/* ---------- start a new order ---------- */
+// clears everything about the current order (device choice and the place typed for
+// automatic placement are kept, since the next order is often for the same village)
+function resetOrder() {
+  S.pages = []; S.page = -1; S.polys = []; S.refs = []; S.box = null; S.boxDraft = null; S.sel = null; S.draw = [];
+  S.hist = []; S.sat = null; S.fileName = ''; S.nameTouched = false; S.descTouched = false;
+  S.sensAuto = true; $('sens').value = 0.5; sensLabel();
+  S.colour = 'auto'; [].forEach.call($('colRow').children, function (x) { x.classList.toggle('pressed', x.getAttribute('data-col') === 'auto'); });
+  $('name').value = ''; $('desc').value = ''; $('shade').checked = false;
+  ['fileNote', 'detStatus', 'geoStatus', 'autoStatus', 'saveNote', 'readNote'].forEach(function (id) { var el = $(id); if (el) { el.textContent = ''; el.hidden = true; } });
+  $('thumbs').innerHTML = ''; $('thumbs').hidden = true; $('detOpts').open = false;
+  $('showSat').checked = false; $('satRow').hidden = true;
+  $('empty').hidden = false; $('tools').hidden = true; $('zoomBox').hidden = true; $('hint').textContent = '';
+  $('bUndo').disabled = true;
+  current.tr = null; current.kml = '';
+  setMode('edit'); $('alignTools').hidden = true; renderRefs(); update();
+  $('hint').textContent = '';
+  document.querySelector('.panel').scrollTop = 0; window.scrollTo(0, 0);
+}
+// two taps, so an order isn't lost by accident
+[].forEach.call(document.querySelectorAll('.bNew'), function (b) {
+  var label = b.textContent, timer = null;
+  b.addEventListener('click', function () {
+    if (b.dataset.armed) {
+      clearTimeout(timer); delete b.dataset.armed; b.textContent = label; b.classList.remove('danger');
+      resetOrder();
+      return;
+    }
+    b.dataset.armed = '1'; b.textContent = 'Press again to clear this order'; b.classList.add('danger');
+    timer = setTimeout(function () { delete b.dataset.armed; b.textContent = label; b.classList.remove('danger'); }, 4000);
+  });
 });
 
 /* ---------- device and browser ---------- */
