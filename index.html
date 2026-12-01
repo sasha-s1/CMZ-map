@@ -276,7 +276,7 @@ a{color:var(--ref)}
         <p>The boundary is as accurate as the order’s map and your reference points, usually within a few tens of metres.</p>
       </div></details>
     </section>
-    <p class="ver">Version 5 · 1 Dec 2026</p>
+    <p class="ver">Version 6 · 1 Dec 2026</p>
   </aside>
 
   <main class="work" id="work">
@@ -335,7 +335,7 @@ var Core = (function () {
   }
 
   // Binary mask of red-tinted pixels. sens in [0,1]: higher finds fainter red.
-  function redMask(data, w, h, sens) {
+  function redMask(data, w, h, sens, opts) {
     var m = new Uint8Array(w * h);
     var hueTol = 8 + 10 * sens;          // degrees either side of pure red
     var minSat = 0.38 - 0.22 * sens;
@@ -346,7 +346,7 @@ var Core = (function () {
       if (sens < 0) {
         // strict modes: only strongly red pixels (a drawn line on busy, reddish terrain)
         var liftS = data[p] - Math.max(data[p + 1], data[p + 2]);
-        if ((hh <= 25 || hh >= 335) && hsv[1] >= 0.45 && liftS >= 48 - 60 * sens) m[i] = 1;
+        if ((hh <= 25 || hh >= 335) && hsv[1] >= 0.45 && liftS >= (opts && opts.liftT != null ? opts.liftT : 48 - 60 * sens)) m[i] = 1;
         continue;
       }
       var hueOk = hh <= hueTol || hh >= 360 - hueTol * 0.8;
@@ -484,7 +484,7 @@ var Core = (function () {
       bx1 = Math.min(w, Math.ceil(Math.max(opts.box.x0, opts.box.x1)));
       by1 = Math.min(h, Math.ceil(Math.max(opts.box.y0, opts.box.y1)));
     }
-    var m = redMask(data, w, h, sens);
+    var m = redMask(data, w, h, sens, opts);
     for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
       if (x < bx0 || x >= bx1 || y < by0 || y >= by1) m[y * w + x] = 0;
     var r0 = Math.max(2, Math.round(Math.max(w, h) * (0.004 + 0.006 * sens)));
@@ -542,18 +542,23 @@ var Core = (function () {
   function detect(img, opts) {
     opts = opts || {};
     var auto = opts.sensitivity == null || opts.sensitivity === 'auto';
-    // auto: strictest first; keep the first result whose outline follows red closely
-    // and encloses a real area, else the one that follows red best
-    var tries = auto ? [-1, -0.5, 0.5, 0.7, 0.9] : [opts.sensitivity], best = null;
+    // auto: two "strong red only" settings (a drawn line on reddish terrain) and three
+    // ordinary ones. Among results whose outline follows red closely, take the largest
+    // area (near-ties go to the one that follows red best); otherwise the best follower.
+    var tries = auto ? [{ s: -1, liftT: 60 }, { s: -1, liftT: 45 }, { s: 0.5 }, { s: 0.7 }, { s: 0.9 }] : [{ s: opts.sensitivity }];
+    var all = [];
     for (var t = 0; t < tries.length; t++) {
-      var o = {}; for (var k in opts) o[k] = opts[k]; o.sensitivity = tries[t];
-      var res = detectOnce(img, o); res.sensitivity = tries[t];
+      var o = {}; for (var k in opts) o[k] = opts[k];
+      o.sensitivity = tries[t].s; if (tries[t].liftT != null) o.liftT = tries[t].liftT;
+      var res = detectOnce(img, o); res.sensitivity = tries[t].s;
       if (opts.debug) opts.debug(tries[t], res);
-      if (!res.length) continue;
-      if (auto && res.support >= 0.9 && res.area >= 0.01 * img.w * img.h) return res;
-      if (!best || res.support > best.support + 0.03) best = res;
+      if (res.length) all.push(res);
     }
-    return best || Object.assign([], { support: 0, sensitivity: tries[0] });
+    if (!all.length) return Object.assign([], { support: 0, sensitivity: tries[0].s });
+    var good = all.filter(function (r) { return r.support >= 0.9 && r.area >= 0.01 * img.w * img.h; });
+    if (!good.length) return all.reduce(function (a, b) { return b.support > a.support + 0.03 ? b : a; });
+    var maxA = Math.max.apply(null, good.map(function (r) { return r.area; }));
+    return good.filter(function (r) { return r.area >= 0.95 * maxA; }).reduce(function (a, b) { return b.support > a.support ? b : a; });
   }
 
   // ---- coordinates ----
@@ -773,7 +778,7 @@ async function loadFile(file) {
   } catch (err) {
     var msg = (err && err.message) || 'This file could not be opened.';
     var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
-    note(fn, msg + ' [v5' + (det ? ' · ' + det : '') + ']', 'bad');
+    note(fn, msg + ' [v6' + (det ? ' · ' + det : '') + ']', 'bad');
   }
 }
 // Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
@@ -808,7 +813,7 @@ async function loadImage(file) {
   throw err;
 }
 function makePage(canvas) {
-  var k = Math.min(1, 1000 / Math.max(canvas.width, canvas.height));
+  var k = Math.min(1, 800 / Math.max(canvas.width, canvas.height));
   var w = Math.max(1, Math.round(canvas.width * k)), h = Math.max(1, Math.round(canvas.height * k));
   var s = document.createElement('canvas'); s.width = w; s.height = h;
   var sx = s.getContext('2d', { willReadFrequently: true }); sx.drawImage(canvas, 0, 0, w, h);
