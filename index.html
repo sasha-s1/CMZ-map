@@ -77,6 +77,8 @@ summary{cursor:pointer;color:var(--muted)}
 .step ol.steps{padding-left:20px;margin:8px 0;font-size:14px}
 .step ol.steps li{margin:5px 0}
 .ver{font-size:12px;color:var(--muted);margin:28px 0 0}
+.autorow{flex-wrap:nowrap}
+.autorow input{flex:1;min-width:0}
 .devline{font-size:14px;color:var(--muted);margin:-12px 0 20px}
 .devline b{color:var(--ink);font-weight:500}
 button.link{border:0;background:none;padding:0;min-height:0;color:var(--ref);text-decoration:underline;font-size:inherit;font-weight:400}
@@ -200,6 +202,16 @@ a{color:var(--ref)}
       <h2><span class="num">3</span>Place it on the map</h2>
       <p class="note">Use at least 3 spots you can recognise both on the order and in Google Maps’ satellite view, such as road junctions or where two wadis meet, spread far apart. Use 4 or more if the order is a photo taken at an angle.</p>
       <ul class="list" id="refs"></ul>
+      <div id="autoBox" hidden>
+        <p class="note"><b>Let the tool find them:</b> type the village or area, or paste coordinates of any spot on the map. It compares the order’s map with satellite imagery.</p>
+        <div class="row autorow">
+          <input type="text" id="autoWhere" dir="auto" placeholder="e.g. Taybeh, Ramallah" aria-label="Village, area or coordinates">
+          <button id="bFind" type="button">Find automatically</button>
+        </div>
+        <div class="status" id="autoStatus" hidden></div>
+        <label class="row" id="satRow" style="margin:8px 0 12px;font-size:14px;gap:6px" hidden><input type="checkbox" id="showSat"> Show the satellite image over the order</label>
+        <p class="note">Or place points by hand:</p>
+      </div>
       <button id="bAddRef">Add a reference point</button>
       <div class="status" id="geoStatus" hidden></div>
       <details class="help" open><summary>How to do this <span class="hdev"></span></summary><div class="hb">
@@ -283,7 +295,7 @@ a{color:var(--ref)}
         <p>The boundary is as accurate as the order’s map and your reference points, usually within a few tens of metres.</p>
       </div></details>
     </section>
-    <p class="ver">Version 7 · 1 Dec 2026</p>
+    <p class="ver">Version 8 · 1 Dec 2026</p>
   </aside>
 
   <main class="work" id="work">
@@ -507,6 +519,18 @@ var Core = (function () {
     for (x = 0; x < w; x++) cols[x] = cc[x] >= 0.9 * h ? 1 : 0;
     function bands(a) { var b = new Int32Array(a.length), k = 0; for (var q = 0; q < a.length; q++) { if (a[q] && q > 0 && !a[q - 1]) k++; b[q] = k; } return b; }
     return { rows: rows, cols: cols, rb: bands(rows), cb: bands(cols) };
+  }
+
+  // bounds (in img px) of the map panel containing (x, y): between separator rows/columns
+  function panelBox(img, x, y) {
+    var sp = separators(img), w = img.w, h = img.h;
+    x = Math.max(0, Math.min(w - 1, Math.round(x))); y = Math.max(0, Math.min(h - 1, Math.round(y)));
+    var y0 = y, y1 = y, x0 = x, x1 = x;
+    while (y0 > 0 && !sp.rows[y0 - 1]) y0--;
+    while (y1 < h - 1 && !sp.rows[y1 + 1]) y1++;
+    while (x0 > 0 && !sp.cols[x0 - 1]) x0--;
+    while (x1 < w - 1 && !sp.cols[x1 + 1]) x1++;
+    return { x0: x0, y0: y0, x1: x1 + 1, y1: y1 + 1 };
   }
   function cut(m, w, h, sp) {
     if (!sp) return m;
@@ -848,9 +872,87 @@ var Core = (function () {
       '</name>\n  <Style id="boundary">\n    <LineStyle><color>ff1e1eff</color><width>3</width></LineStyle>\n    <PolyStyle>' + fill +
       '<outline>1</outline></PolyStyle>\n  </Style>\n' + pm + '\n</Document>\n</kml>\n';
   }
-  return { _redMask: redMask, itmToWgs84: itmToWgs84, detect: detect, parseLatLng: parseLatLng, georef: georef, areaM2: areaM2, kml: kml, csv: csv, zip1: zip1 };
+  return { _redMask: redMask, itmToWgs84: itmToWgs84, panelBox: panelBox, detect: detect, parseLatLng: parseLatLng, georef: georef, areaM2: areaM2, kml: kml, csv: csv, zip1: zip1 };
 })();
 /* ==== END CORE ==== */
+/* ==== MATCH (order map <-> satellite mosaic) ==== */
+var Match = (function () {
+  function toMat(cv, g) { var m = new cv.Mat(g.h, g.w, cv.CV_8UC1); m.data.set(g.data); return m; }
+  function resizeGray(g, k) {
+    var w = Math.max(1, Math.round(g.w * k)), h = Math.max(1, Math.round(g.h * k)), o = new Uint8Array(w * h);
+    // box average (k <= 1) or nearest (k > 1)
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+      var x0 = Math.floor(x / k), x1 = Math.max(x0 + 1, Math.floor((x + 1) / k)), y0 = Math.floor(y / k), y1 = Math.max(y0 + 1, Math.floor((y + 1) / k)), s = 0, n = 0;
+      for (var yy = y0; yy < y1 && yy < g.h; yy++) for (var xx = x0; xx < x1 && xx < g.w; xx++) { s += g.data[yy * g.w + xx]; n++; }
+      o[y * w + x] = n ? s / n : 0;
+    }
+    return { data: o, w: w, h: h };
+  }
+  function features(cv, g, n) {
+    var mat = toMat(cv, g), orb = new cv.ORB(n), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+    orb.detectAndCompute(mat, none, kp, des);
+    var pts = []; for (var i = 0; i < kp.size(); i++) { var p = kp.get(i).pt; pts.push([p.x, p.y]); }
+    mat.delete(); orb.delete(); kp.delete(); none.delete();
+    return { pts: pts, des: des };
+  }
+  // similarity (scale, rotation, shift) mapping a -> b by least squares; points as [x,y]
+  function simLS(a, b) {
+    var n = a.length, ax = 0, ay = 0, bx = 0, by = 0;
+    for (var i = 0; i < n; i++) { ax += a[i][0]; ay += a[i][1]; bx += b[i][0]; by += b[i][1]; }
+    ax /= n; ay /= n; bx /= n; by /= n;
+    var sxx = 0, p = 0, q = 0;
+    for (i = 0; i < n; i++) { var u = a[i][0] - ax, v = a[i][1] - ay, s = b[i][0] - bx, t = b[i][1] - by; sxx += u * u + v * v; p += u * s + v * t; q += u * t - v * s; }
+    if (sxx < 1e-9) return null;
+    var c = p / sxx, d = q / sxx; // x' = c x - d y + tx ; y' = d x + c y + ty
+    return [c, -d, bx - c * ax + d * ay, d, c, by - d * ax - c * ay];
+  }
+  function ap(A, x, y) { return [A[0] * x + A[1] * y + A[2], A[3] * x + A[4] * y + A[5]]; }
+  function ransac(src, dst, thr, iters) {
+    var n = src.length, best = null, bestIn = [];
+    if (n < 3) return null;
+    for (var it = 0; it < iters; it++) {
+      var i = Math.floor(Math.random() * n), j = Math.floor(Math.random() * n);
+      if (i === j) continue;
+      var A = simLS([src[i], src[j]], [dst[i], dst[j]]); if (!A) continue;
+      var sc = Math.hypot(A[0], A[3]); if (sc < 0.05 || sc > 20) continue;
+      var inl = [];
+      for (var k = 0; k < n; k++) { var q = ap(A, src[k][0], src[k][1]); if (Math.hypot(q[0] - dst[k][0], q[1] - dst[k][1]) <= thr) inl.push(k); }
+      if (inl.length > bestIn.length) { bestIn = inl; best = A; }
+    }
+    if (!best || bestIn.length < 3) return null;
+    for (var r = 0; r < 3; r++) { // refine
+      best = simLS(bestIn.map(function (k) { return src[k]; }), bestIn.map(function (k) { return dst[k]; }));
+      var inl2 = []; for (k = 0; k < n; k++) { var q2 = ap(best, src[k][0], src[k][1]); if (Math.hypot(q2[0] - dst[k][0], q2[1] - dst[k][1]) <= thr) inl2.push(k); }
+      bestIn = inl2;
+    }
+    return { A: best, inliers: bestIn };
+  }
+  // order: gray image of the map area; sat: gray mosaic. Returns order->sat similarity.
+  function match(cv, order, sat, opts) {
+    opts = opts || {};
+    var fs = features(cv, sat, opts.satFeatures || 6000), bf = new cv.BFMatcher(cv.NORM_HAMMING, false), best = null;
+    var widths = opts.widths || [350, 550, 850];
+    for (var wi = 0; wi < widths.length; wi++) {
+      var k = Math.min(1.5, widths[wi] / order.w), og = resizeGray(order, k), fo = features(cv, og, opts.orderFeatures || 3000);
+      if (fo.des.rows < 10) { fo.des.delete(); continue; }
+      var mv = new cv.DMatchVectorVector(); bf.knnMatch(fo.des, fs.des, mv, 2);
+      var src = [], dst = [];
+      for (var i = 0; i < mv.size(); i++) {
+        var pr = mv.get(i); if (pr.size() < 2) continue;
+        var m1 = pr.get(0), m2 = pr.get(1);
+        if (m1.distance < 0.8 * m2.distance) { var a = fo.pts[m1.queryIdx]; src.push([a[0] / k, a[1] / k]); dst.push(fs.pts[m1.trainIdx]); }
+      }
+      mv.delete(); fo.des.delete();
+      var res = ransac(src, dst, opts.thr || 5, 3000);
+      if (opts.debug) opts.debug(widths[wi], src.length, res ? res.inliers.length : 0, res && Math.hypot(res.A[0], res.A[3]));
+      if (res && (!best || res.inliers.length > best.inliers.length)) { res.src = src; res.dst = dst; best = res; }
+    }
+    bf.delete(); fs.des.delete();
+    return best;
+  }
+  return { match: match, ap: ap, simLS: simLS };
+})();
+/* ==== END MATCH ==== */
 
 
 </script>
@@ -864,6 +966,7 @@ var S = { pages: [], page: -1, polys: [], refs: [], mode: 'edit', v: { s: 1, tx:
 var caps = { downloads: null, sample: null };
 // opened as a plain file in a browser, outside Claude: ordinary download links work there
 var standalone = !window.claude && window.top === window;
+$('autoBox').hidden = !standalone;
 if (standalone) $('bZip').textContent = 'Download KML';
 
 function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
@@ -922,7 +1025,7 @@ async function loadFile(file) {
   } catch (err) {
     var msg = (err && err.message) || 'This file could not be opened.';
     var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
-    note(fn, msg + ' [v7' + (det ? ' · ' + det : '') + ']', 'bad');
+    note(fn, msg + ' [v8' + (det ? ' · ' + det : '') + ']', 'bad');
   }
 }
 // Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
@@ -1103,7 +1206,17 @@ function draw() {
   ctx.setTransform(dpr * S.v.s, 0, 0, dpr * S.v.s, dpr * S.v.tx, dpr * S.v.ty);
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(p.canvas, 0, 0);
+  if (S.sat && S.sat.page === S.page && $('showSat').checked) {
+    var M = S.sat.M;
+    ctx.save(); ctx.transform(M[0], M[3], M[1], M[4], M[2], M[5]);
+    ctx.globalAlpha = 0.6; ctx.drawImage(S.sat.canvas, 0, 0); ctx.restore();
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (S.sat && S.sat.page === S.page && $('showSat').checked) {
+    ctx.font = '11px ' + css('--font'); ctx.fillStyle = 'rgba(255,255,255,.85)';
+    var at = 'Imagery © Esri, Maxar, Earthstar Geographics', aw = ctx.measureText(at).width;
+    ctx.fillRect(cw - aw - 16, ch - 74, aw + 10, 17); ctx.fillStyle = '#222'; ctx.fillText(at, cw - aw - 11, ch - 61);
+  }
   var red = css('--red'), ref = css('--ref'), ink = css('--ink');
   var editing = S.mode === 'edit';
   // search box
@@ -1526,6 +1639,124 @@ function pageJpeg(canvas) {
   $('bReadOrder').hidden = !caps.sample;
   update();
 })();
+
+
+/* ---------- automatic reference points (own website only: needs satellite imagery) ---------- */
+var CV_URL = 'https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.11.0-release.1/dist/opencv.js';
+var cvReady = null;
+function loadCv() {
+  if (cvReady) return cvReady;
+  cvReady = new Promise(function (res, rej) {
+    var sc = document.createElement('script'); sc.src = CV_URL; sc.async = true;
+    sc.onload = function () {
+      var c = window.cv;
+      if (!c) { rej(new Error('cv')); return; }
+      if (typeof c.then === 'function') c.then(function (m) { res(m); }, rej);
+      else if (c.Mat) res(c);
+      else c.onRuntimeInitialized = function () { res(c); };
+    };
+    sc.onerror = function () { cvReady = null; rej(new Error('The matching engine could not be loaded. Check the internet connection.')); };
+    document.head.appendChild(sc);
+  });
+  return cvReady;
+}
+function worldPx(lat, lng, z) {
+  var n = 256 * Math.pow(2, z), s = Math.sin(lat * Math.PI / 180);
+  return { x: (lng + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
+}
+function pxLatLng(x, y, z) {
+  var n = 256 * Math.pow(2, z);
+  return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, lng: x / n * 360 - 180 };
+}
+function tileImg(z, x, y) {
+  return new Promise(function (res) {
+    var im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = function () { res(im); }; im.onerror = function () { res(null); };
+    im.src = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/' + z + '/' + y + '/' + x;
+  });
+}
+async function satMosaic(lat, lng, radiusM, z) {
+  var c = worldPx(lat, lng, z), mpp = 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, z), half = radiusM / mpp;
+  var x0 = Math.floor(c.x - half), y0 = Math.floor(c.y - half), size = Math.ceil(2 * half);
+  var cv2 = document.createElement('canvas'); cv2.width = size; cv2.height = size;
+  var g = cv2.getContext('2d', { willReadFrequently: true }); g.fillStyle = '#808080'; g.fillRect(0, 0, size, size);
+  var jobs = [], ok = 0;
+  for (var ty = Math.floor(y0 / 256); ty <= Math.floor((y0 + size) / 256); ty++)
+    for (var tx = Math.floor(x0 / 256); tx <= Math.floor((x0 + size) / 256); tx++)
+      jobs.push((function (tx, ty) { return tileImg(z, tx, ty).then(function (im) { if (im) { g.drawImage(im, tx * 256 - x0, ty * 256 - y0); ok++; } }); })(tx, ty));
+  await Promise.all(jobs);
+  if (ok < jobs.length * 0.6) throw new Error('Satellite imagery could not be loaded here. Check the internet connection.');
+  return { canvas: cv2, x0: x0, y0: y0, z: z };
+}
+function grayOf(canvas, x0, y0, w, h) {
+  var d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, w, h).data, o = new Uint8Array(w * h);
+  for (var i = 0, p = 0; i < w * h; i++, p += 4) o[i] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8;
+  return { data: o, w: w, h: h };
+}
+async function findPlace(text) {
+  var ll = Core.parseLatLng(text);
+  if (ll && ll.lat != null) return { lat: ll.lat, lng: ll.lng, name: ll.lat.toFixed(5) + ', ' + ll.lng.toFixed(5) };
+  var r = await fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=ps,il&accept-language=en&q=' + encodeURIComponent(text));
+  if (!r.ok) throw new Error('The place search is not answering. Paste coordinates of a spot on the map instead.');
+  var j = await r.json();
+  if (!j.length) throw new Error('No place called “' + text + '” was found. Try another spelling, add the district, or paste coordinates.');
+  return { lat: +j[0].lat, lng: +j[0].lon, name: j[0].display_name };
+}
+function pickSpread(idx, src) {
+  // up to 5 inliers spread over the map: nearest to each corner of their bounding box, plus the centre
+  var xs = idx.map(function (k) { return src[k][0]; }), ys = idx.map(function (k) { return src[k][1]; });
+  var bx0 = Math.min.apply(null, xs), bx1 = Math.max.apply(null, xs), by0 = Math.min.apply(null, ys), by1 = Math.max.apply(null, ys);
+  var targets = [[bx0, by0], [bx1, by0], [bx0, by1], [bx1, by1], [(bx0 + bx1) / 2, (by0 + by1) / 2]], out = [];
+  targets.forEach(function (t) {
+    var best = null, bd = 1e18;
+    idx.forEach(function (k) { if (out.indexOf(k) >= 0) return; var d = Math.hypot(src[k][0] - t[0], src[k][1] - t[1]); if (d < bd) { bd = d; best = k; } });
+    if (best != null) out.push(best);
+  });
+  return out;
+}
+$('showSat').addEventListener('change', draw);
+$('bFind').addEventListener('click', async function () {
+  var st = $('autoStatus'), btn = $('bFind'), text = $('autoWhere').value.trim(), p = S.pages[S.page];
+  if (!p) { note(st, 'Open the order first.', 'warn'); return; }
+  if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
+  btn.disabled = true;
+  try {
+    note(st, 'Finding the place…');
+    var place = await findPlace(text);
+    note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
+    var mos = await satMosaic(place.lat, place.lng, 4500, 15);
+    note(st, 'Loading the matching engine (about 11 MB, first time only)…');
+    var cv = await loadCv();
+    note(st, 'Comparing the order’s map with the satellite image…');
+    await new Promise(function (r) { setTimeout(r, 30); });
+    // the order's map: the panel holding the outline (or the whole page)
+    var k = p.small.k, cx = p.small.w / 2, cy = p.small.h / 2;
+    if (S.polys.length) {
+      var all = [].concat.apply([], S.polys); cx = 0; cy = 0;
+      all.forEach(function (q) { cx += q.x * k; cy += q.y * k; }); cx /= all.length; cy /= all.length;
+    }
+    var pb = Core.panelBox(p.small, cx, cy);
+    var ox = Math.floor(pb.x0 / k), oy = Math.floor(pb.y0 / k), ow = Math.min(p.w - ox, Math.ceil((pb.x1 - pb.x0) / k)), oh = Math.min(p.h - oy, Math.ceil((pb.y1 - pb.y0) / k));
+    var order = grayOf(p.canvas, ox, oy, ow, oh), sat = grayOf(mos.canvas, 0, 0, mos.canvas.width, mos.canvas.height);
+    var res = Match.match(cv, order, sat, { widths: [350, 550, 850, 1200] });
+    if (!res || res.inliers.length < 12) throw new Error('The map could not be matched to the satellite image' + (res ? ' (only ' + res.inliers.length + ' matching features)' : '') + '. Check the place, or place points by hand.');
+    // reference points from well-spread matching features
+    S.refs = S.refs.filter(function (r) { return !r.auto; });
+    pickSpread(res.inliers, res.src).forEach(function (kk) {
+      var ll = pxLatLng(mos.x0 + res.dst[kk][0], mos.y0 + res.dst[kk][1], mos.z);
+      S.refs.push({ x: ox + res.src[kk][0], y: oy + res.src[kk][1], lat: ll.lat, lng: ll.lng, text: ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6), auto: true });
+    });
+    // satellite overlay: mosaic px -> page px
+    var A = res.A, det = A[0] * A[0] + A[3] * A[3];
+    var inv = [A[0] / det, A[3] / det, -(A[0] * A[2] + A[3] * A[5]) / det, -A[3] / det, A[0] / det, (A[3] * A[2] - A[0] * A[5]) / det];
+    S.sat = { page: S.page, canvas: mos.canvas, M: [inv[0], inv[1], inv[2] + ox, inv[3], inv[4], inv[5] + oy] };
+    $('satRow').hidden = false; $('showSat').checked = true;
+    snapshot(); renderRefs(); update();
+    note(st, 'Matched, with ' + res.inliers.length + ' features agreeing. The satellite image is now shown over the order: check that roads and buildings line up, then turn it off.', 'ok');
+  } catch (err) {
+    note(st, (err && err.message) || 'Automatic placement failed. Place points by hand.', 'bad');
+  } finally { btn.disabled = false; }
+});
 
 /* ---------- device and browser ---------- */
 var OSN = { windows: 'Windows', mac: 'Mac', android: 'Android', iphone: 'iPhone' };
