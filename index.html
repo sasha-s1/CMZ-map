@@ -155,7 +155,7 @@ a{color:var(--ref)}
 
     <section class="step idle" id="s2">
       <h2><span class="num">2</span>Check the outline</h2>
-      <p class="note">The red area is found automatically. Drag a corner to move it, click a small dot between corners to add one, and select a corner to delete it.</p>
+      <p class="note">The marked area (red or blue) is found automatically. Drag a corner to move it, click a small dot between corners to add one, and select a corner to delete it.</p>
       <ul class="list" id="areas"></ul>
       <div class="row">
         <button id="bDelCorner" disabled>Delete corner</button>
@@ -164,14 +164,20 @@ a{color:var(--ref)}
       </div>
       <details id="detOpts">
         <summary>Outline missing or wrong?</summary>
-        <label class="field" for="sens" id="sensLabel">Red sensitivity: automatic</label>
+        <label class="field" id="colLabel">Marking colour</label>
+        <div class="row" id="colRow" role="group" aria-labelledby="colLabel">
+          <button type="button" data-col="auto" class="pressed">Automatic</button>
+          <button type="button" data-col="red">Red</button>
+          <button type="button" data-col="blue">Blue</button>
+        </div>
+        <label class="field" for="sens" id="sensLabel">Sensitivity: automatic</label>
         <input type="range" id="sens" min="0" max="1" step="0.05" value="0.5">
         <div class="row" style="margin-top:8px">
           <button id="bAuto" hidden>Back to automatic</button>
           <button id="bBox">Search only inside a box</button>
           <button id="bRedetect">Find the outline again</button>
         </div>
-        <p class="note" style="margin-top:8px">Raise the sensitivity for faint or broken lines, lower it if non-red parts are picked up. A box helps when red stamps or text are picked up. Finding again replaces your edits.</p>
+        <p class="note" style="margin-top:8px">Raise the sensitivity for faint or broken lines, lower it if unmarked parts are picked up. A box helps when stamps or coloured text are picked up. Finding again replaces your edits.</p>
       </details>
       <div class="status" id="detStatus" hidden></div>
       <details class="help"><summary>How to edit the outline <span class="hdev"></span></summary><div class="hb">
@@ -186,7 +192,7 @@ a{color:var(--ref)}
           <li>Drag a corner to move it; tap a small dot between corners to add one.</li>
           <li>Tap a corner, then <b>Delete corner</b>. <b>Undo</b> undoes.</li>
         </ul>
-        <p>Delete extra areas, such as a red stamp, with <b>Delete</b> in the list above.</p>
+        <p>Delete extra areas, such as a stamp, with <b>Delete</b> in the list above.</p>
       </div></details>
     </section>
 
@@ -206,6 +212,7 @@ a{color:var(--ref)}
           <li><span data-os="windows mac">Come back here and paste them (<span data-os="windows">Ctrl+V</span><span data-os="mac">Cmd+V</span>) into the box next to the point’s number.</span><span data-os="android iphone">Come back to this page, touch and hold the box next to the point’s number, and tap <b>Paste</b>.</span></li>
         </ol>
         <p>With 3 or more points, each shows how many metres it is off. Up to about 15 m is good; much more means a point is on the wrong spot or has the wrong numbers.</p>
+        <p><b>Map with grid numbers?</b> If the order’s map has numbers along its edges, like <code>229,000</code> and <code>650,000</code>, you don’t need Google Maps: <span data-os="windows mac">click</span><span data-os="android iphone">tap</span> where two grid lines cross (the small + marks), and type the two numbers, for example <code>229000 650000</code>. This is usually the most accurate way.</p>
       </div></details>
     </section>
 
@@ -276,7 +283,7 @@ a{color:var(--ref)}
         <p>The boundary is as accurate as the order’s map and your reference points, usually within a few tens of metres.</p>
       </div></details>
     </section>
-    <p class="ver">Version 6 · 1 Dec 2026</p>
+    <p class="ver">Version 7 · 1 Dec 2026</p>
   </aside>
 
   <main class="work" id="work">
@@ -335,23 +342,32 @@ var Core = (function () {
   }
 
   // Binary mask of red-tinted pixels. sens in [0,1]: higher finds fainter red.
+  function hueDist(h, c) { var d = Math.abs(h - c) % 360; return d > 180 ? 360 - d : d; }
+  // Binary mask of pixels in the marking colour ('red' or 'blue').
+  // sens in [0,1]: higher finds fainter marks; sens < 0: only strongly coloured pixels.
   function redMask(data, w, h, sens, opts) {
-    var m = new Uint8Array(w * h);
-    var hueTol = 8 + 10 * sens;          // degrees either side of pure red
+    var m = new Uint8Array(w * h), blue = opts && opts.colour === 'blue', ch = blue ? 2 : 0;
+    var hueTol = 8 + 10 * sens;          // red: degrees either side of pure red
     var minSat = 0.38 - 0.22 * sens;
     var minLift = 48 - 30 * sens;
     for (var i = 0, p = 0; i < w * h; i++, p += 4) {
       var hsv = rgbToHsv(data[p], data[p + 1], data[p + 2]);
       var hh = hsv[0];
+      // how much the marking channel stands above the other two
+      var lift = data[p + ch] - Math.max(data[p + (ch === 0 ? 1 : 0)], data[p + (ch === 2 ? 1 : 2)]);
+      if (blue) {
+        if (sens < 0) {
+          if (hueDist(hh, 220) <= 35 && hsv[1] >= 0.3 && hsv[2] >= 0.1 && lift >= (opts.liftT != null ? opts.liftT : 30)) m[i] = 1;
+        } else if (hueDist(hh, 220) <= 25 + 15 * sens && hsv[2] >= 0.1 && (hsv[1] >= 0.32 - 0.15 * sens || lift >= 30 - 20 * sens)) m[i] = 1;
+        continue;
+      }
       if (sens < 0) {
         // strict modes: only strongly red pixels (a drawn line on busy, reddish terrain)
-        var liftS = data[p] - Math.max(data[p + 1], data[p + 2]);
-        if ((hh <= 25 || hh >= 335) && hsv[1] >= 0.45 && liftS >= (opts && opts.liftT != null ? opts.liftT : 48 - 60 * sens)) m[i] = 1;
+        if ((hh <= 25 || hh >= 335) && hsv[1] >= 0.45 && lift >= (opts && opts.liftT != null ? opts.liftT : 48 - 60 * sens)) m[i] = 1;
         continue;
       }
       var hueOk = hh <= hueTol || hh >= 360 - hueTol * 0.8;
       // faint lines (photos of screens, glare) are only slightly redder than their surroundings
-      var lift = data[p] - Math.max(data[p + 1], data[p + 2]);
       if (hueOk && hsv[2] >= 0.16 && (hsv[1] >= minSat || lift >= minLift)) m[i] = 1;
     }
     return m;
@@ -474,6 +490,30 @@ var Core = (function () {
   }
 
   // Detect red outlined/shaded areas. img: {data,w,h}; box optional in img coords.
+
+  // Rows and columns of plain page (white) that split the image into separate map
+  // panels, e.g. a main map and an overview inset. Marks are never bridged across them.
+  function separators(img) {
+    var w = img.w, h = img.h, d = img.data, wh = new Uint8Array(w * h);
+    for (var i = 0, p = 0; i < w * h; i++, p += 4) {
+      var mx = Math.max(d[p], d[p + 1], d[p + 2]), mn = Math.min(d[p], d[p + 1], d[p + 2]);
+      wh[i] = mx >= 200 && (mx - mn) <= 0.18 * mx ? 1 : 0;
+    }
+    var rows = new Uint8Array(h), cols = new Uint8Array(w), cc = new Int32Array(w);
+    for (var y = 0; y < h; y++) {
+      var c = 0; for (var x = 0; x < w; x++) { c += wh[y * w + x]; cc[x] += wh[y * w + x]; }
+      rows[y] = c >= 0.9 * w ? 1 : 0;
+    }
+    for (x = 0; x < w; x++) cols[x] = cc[x] >= 0.9 * h ? 1 : 0;
+    function bands(a) { var b = new Int32Array(a.length), k = 0; for (var q = 0; q < a.length; q++) { if (a[q] && q > 0 && !a[q - 1]) k++; b[q] = k; } return b; }
+    return { rows: rows, cols: cols, rb: bands(rows), cb: bands(cols) };
+  }
+  function cut(m, w, h, sp) {
+    if (!sp) return m;
+    for (var y = 0; y < h; y++) if (sp.rows[y]) for (var x = 0; x < w; x++) m[y * w + x] = 0;
+    for (var x2 = 0; x2 < w; x2++) if (sp.cols[x2]) for (var y2 = 0; y2 < h; y2++) m[y2 * w + x2] = 0;
+    return m;
+  }
   function detectOnce(img, opts) {
     var sens = opts.sensitivity;
     var w = img.w, h = img.h, data = img.data;
@@ -493,7 +533,10 @@ var Core = (function () {
     var D = components(dilate(m, w, h, r0), w, h), ext = null;
     if (!D.comps.length) return [];
     var bigD = Math.max.apply(null, D.comps.map(function (c) { return c.size; }));
-    var keep = {}; D.comps.forEach(function (c) { if (c.size >= bigD * 0.05) keep[c.id] = 1; });
+    // measure the extent within the map panel holding the most marking only (an overview inset elsewhere would inflate it)
+    var pan = function (st) { if (!opts._sep) return 0; var x = st % w, y = (st - x) / w; return opts._sep.rb[y] * 100000 + opts._sep.cb[x]; };
+    var mainPan = pan(D.comps.reduce(function (a, b) { return b.size > a.size ? b : a; }).start);
+    var keep = {}; D.comps.forEach(function (c) { if (c.size >= bigD * 0.05 && pan(c.start) === mainPan) keep[c.id] = 1; });
     for (var i = 0; i < w * h; i++) if (m[i] && keep[D.lab[i]]) {
       var px = i % w, py = (i - px) / w;
       if (!ext) ext = { x0: px, y0: py, x1: px, y1: py };
@@ -506,8 +549,8 @@ var Core = (function () {
     // Stop once the area is substantial and stops growing with wider bridging.
     var rMax = Math.max(r0, Math.round(Math.max(w, h) * 0.07)), base = m, r = r0, prev = null, prevSolid = 0;
     for (;;) {
-      var cur = erode(fillHoles(dilate(base, w, h, r), w, h), w, h, r);
-      cur = dilate(erode(cur, w, h, ro), w, h, ro);     // drop thin specks and text strokes
+      var cur = erode(fillHoles(cut(dilate(base, w, h, r), w, h, opts._sep), w, h), w, h, r);
+      cur = cut(dilate(erode(cur, w, h, ro), w, h, ro), w, h, opts._sep);   // drop thin specks and text strokes
       var solid = 0; for (i = 0; i < w * h; i++) solid += cur[i];
       if (prev && prevSolid >= 0.3 * extArea && solid < prevSolid * 1.08) { m = prev; break; }
       if (r >= rMax) { m = cur; break; }
@@ -518,6 +561,14 @@ var Core = (function () {
     if (!C.comps.length) return [];
     var big = Math.max.apply(null, C.comps.map(function (c) { return c.size; }));
     var minSize = Math.max(big * 0.04, w * h * 0.002);
+    // keep only areas in the same map panel as the largest one (others are usually an overview inset)
+    var dropped = 0;
+    if (opts._sep) {
+      var biggest = C.comps.reduce(function (a, b) { return b.size > a.size ? b : a; });
+      var panel = function (c) { var x = c.start % w, y = (c.start - x) / w; return opts._sep.rb[y] * 100000 + opts._sep.cb[x]; };
+      var main = panel(biggest);
+      C.comps.forEach(function (c) { if (c.size >= minSize && panel(c) !== main) { c.size = -1; dropped++; } });
+    }
     var out = [], near = dilate(base, w, h, 3), onRed = 0, total = 0;
     C.comps.filter(function (c) { return c.size >= minSize; }).sort(function (a, b) { return b.size - a.size; })
       .forEach(function (c) {
@@ -534,32 +585,114 @@ var Core = (function () {
         if (s.length >= 3) out.push(s.map(function (p) { return { x: p[0], y: p[1] }; }));
       });
     out.support = total ? onRed / total : 0;
+    out.dropped = dropped;
+    // how much of the marking colour lies just outside the outline (high for terrain, low for a real mark)
+    var kept = new Uint8Array(w * h), keepIds = {};
+    C.comps.forEach(function (c) { if (c.size >= minSize) keepIds[c.id] = 1; });
+    for (i = 0; i < w * h; i++) if (keepIds[C.lab[i]]) kept[i] = 1;
+    var md = Math.max(w, h), inner = dilate(kept, w, h, Math.max(3, Math.round(md * 0.012)));
+    var ring = dilate(kept, w, h, Math.max(6, Math.round(md * 0.035))), ringN = 0, ringOn = 0;
+    for (i = 0; i < w * h; i++) if (ring[i] && !inner[i]) { ringN++; if (base[i]) ringOn++; }
+    out.outside = ringN ? ringOn / ringN : 0;
+    // edge contrast: how much more strongly coloured the outline is than the land just outside it
+    var ch = opts.colour === 'blue' ? 2 : 0, o1 = ch === 0 ? 1 : 0, o2 = ch === 2 ? 1 : 2, dd = img.data;
+    var band = dilate(kept, w, h, 2), core2 = erode(kept, w, h, 2), outA = dilate(kept, w, h, Math.max(8, Math.round(md * 0.025))), outB = dilate(kept, w, h, Math.max(4, Math.round(md * 0.008)));
+    var sb = 0, nb = 0, so = 0, no = 0;
+    for (i = 0; i < w * h; i++) {
+      var lf = dd[4 * i + ch] - Math.max(dd[4 * i + o1], dd[4 * i + o2]);
+      if (band[i] && !core2[i]) { sb += lf; nb++; } else if (outA[i] && !outB[i]) { so += lf; no++; }
+    }
+    out.contrast = (nb ? sb / nb : 0) - (no ? so / no : 0);
+    // inside density: shaded areas are nearly solid colour, outlined ones nearly empty;
+    // natural textures (reddish ground) fall in between
+    var core4 = erode(kept, w, h, Math.max(4, Math.round(md * 0.01))), ci = 0, cn = 0;
+    for (i = 0; i < w * h; i++) if (core4[i]) { cn++; if (base[i]) ci++; }
+    out.density = cn ? ci / cn : 0;
     out.area = 0; C.comps.forEach(function (c) { if (c.size >= minSize) out.area += c.size; });
     return out;
   }
   // sensitivity: number in [0,1], or 'auto' to try several and keep the
   // result whose outline best follows red marks on the order
+  function strongCount(img, colour) {
+    var d = img.data, n = 0, step = 4 * 3;
+    for (var p = 0; p < d.length; p += step) {
+      var hsv = rgbToHsv(d[p], d[p + 1], d[p + 2]);
+      if (colour === 'blue') { if (hueDist(hsv[0], 220) <= 35 && hsv[1] >= 0.3 && hsv[2] >= 0.1 && d[p + 2] - Math.max(d[p], d[p + 1]) >= 20) n++; }
+      else if ((hsv[0] <= 25 || hsv[0] >= 335) && hsv[1] >= 0.45 && d[p] - Math.max(d[p + 1], d[p + 2]) >= 45) n++;
+    }
+    return n * 3 / (img.w * img.h);
+  }
+  // colour: 'red', 'blue' or 'auto'. Strongly blue pixels are rare in aerial photos,
+  // so 'auto' uses blue when there is a real blue area, red otherwise.
   function detect(img, opts) {
     opts = opts || {};
+    if (!opts._sep) { var o0 = {}; for (var k0 in opts) o0[k0] = opts[k0]; o0._sep = separators(img); opts = o0; }
+    if (!opts.colour || opts.colour === 'auto') {
+      var ob = {}, orr = {}; for (var k1 in opts) { ob[k1] = opts[k1]; orr[k1] = opts[k1]; }
+      ob.colour = 'blue'; orr.colour = 'red';
+      var rr = detectColour(img, orr);
+      if ((rr.valid && rr.contrast >= 50) || strongCount(img, 'blue') < 0.005) return rr;
+      var rb = detectColour(img, ob);
+      if (rr.valid && rb.valid) return rr.contrast >= rb.contrast ? rr : rb;
+      if (rb.valid) return rb;
+      if (rr.valid) return rr;
+      return (rr.support || 0) >= (rb.support || 0) ? rr : rb;
+    }
+    return detectColour(img, opts);
+  }
+  function detectColour(img, opts) {
     var auto = opts.sensitivity == null || opts.sensitivity === 'auto';
     // auto: two "strong red only" settings (a drawn line on reddish terrain) and three
     // ordinary ones. Among results whose outline follows red closely, take the largest
     // area (near-ties go to the one that follows red best); otherwise the best follower.
-    var tries = auto ? [{ s: -1, liftT: 60 }, { s: -1, liftT: 45 }, { s: 0.5 }, { s: 0.7 }, { s: 0.9 }] : [{ s: opts.sensitivity }];
+    var strictT = opts.colour === 'blue' ? [30, 20] : [60, 45];
+    var tries = auto ? [{ s: -1, liftT: strictT[0] }, { s: -1, liftT: strictT[1] }, { s: 0.5 }, { s: 0.7 }, { s: 0.9 }] : [{ s: opts.sensitivity }];
     var all = [];
     for (var t = 0; t < tries.length; t++) {
       var o = {}; for (var k in opts) o[k] = opts[k];
       o.sensitivity = tries[t].s; if (tries[t].liftT != null) o.liftT = tries[t].liftT;
-      var res = detectOnce(img, o); res.sensitivity = tries[t].s;
+      var res = detectOnce(img, o); res.sensitivity = tries[t].s; res.colour = opts.colour || 'red';
       if (opts.debug) opts.debug(tries[t], res);
       if (res.length) all.push(res);
     }
-    if (!all.length) return Object.assign([], { support: 0, sensitivity: tries[0].s });
-    var good = all.filter(function (r) { return r.support >= 0.9 && r.area >= 0.01 * img.w * img.h; });
-    if (!good.length) return all.reduce(function (a, b) { return b.support > a.support + 0.03 ? b : a; });
+    if (!all.length) return Object.assign([], { support: 0, sensitivity: tries[0].s, colour: opts.colour || 'red' });
+    // a plausible marking follows the colour closely and is either solidly shaded or an
+    // outline with little colour inside; patchy colour inside is usually natural ground
+    var good = all.filter(function (r) { return r.support >= 0.8 && r.area >= 0.01 * img.w * img.h && (r.density >= 0.85 || r.density <= 0.2); });
+    if (!good.length) { var b0 = all.reduce(function (a, b) { return b.support > a.support + 0.03 ? b : a; }); b0.valid = false; return b0; }
+    var best90 = good.filter(function (r) { return r.support >= 0.9; });
+    if (best90.length) good = best90;
     var maxA = Math.max.apply(null, good.map(function (r) { return r.area; }));
-    return good.filter(function (r) { return r.area >= 0.95 * maxA; }).reduce(function (a, b) { return b.support > a.support ? b : a; });
+    var pick = good.filter(function (r) { return r.area >= 0.95 * maxA; }).reduce(function (a, b) { return b.support > a.support ? b : a; });
+    pick.valid = true; return pick;
   }
+
+
+  // Israeli Transverse Mercator (EPSG:2039, Israel 1993 datum) to WGS84.
+  // Datum shift: EPSG "Israel 1993 to WGS 84 (1)", accurate to about 2 m.
+  function itmToWgs84(E, N) {
+    var a = 6378137, f = 1 / 298.257222101, n = f / (2 - f), n2 = n * n, n3 = n2 * n;
+    var k0 = 1.0000067, lat0 = 31.7343936111111 * Math.PI / 180, lon0 = 35.2045169444444 * Math.PI / 180;
+    var A = a / (1 + n) * (1 + n2 / 4 + n2 * n2 / 64);
+    var al = [n / 2 - 2 * n2 / 3 + 5 * n3 / 16, 13 * n2 / 48 - 3 * n3 / 5, 61 * n3 / 240];
+    var be = [n / 2 - 2 * n2 / 3 + 37 * n3 / 96, n2 / 48 + n3 / 15, 17 * n3 / 480];
+    var de = [2 * n - 2 * n2 / 3 - 2 * n3, 7 * n2 / 3 - 8 * n3 / 5, 56 * n3 / 15];
+    var c = 2 * Math.sqrt(n) / (1 + n);
+    var chi0 = Math.atan(Math.sinh(atanh(Math.sin(lat0)) - c * atanh(c * Math.sin(lat0))));
+    var M0 = chi0; for (var j = 1; j <= 3; j++) M0 += al[j - 1] * Math.sin(2 * j * chi0);
+    M0 *= k0 * A;
+    var xi = (N - 626907.390 + M0) / (k0 * A), eta = (E - 219529.584) / (k0 * A), xp = xi, ep = eta;
+    for (j = 1; j <= 3; j++) { xp -= be[j - 1] * Math.sin(2 * j * xi) * Math.cosh(2 * j * eta); ep -= be[j - 1] * Math.cos(2 * j * xi) * Math.sinh(2 * j * eta); }
+    var chi = Math.asin(Math.sin(xp) / Math.cosh(ep)), lon = lon0 + Math.atan2(Math.sinh(ep), Math.cos(xp)), lat = chi;
+    for (j = 1; j <= 3; j++) lat += de[j - 1] * Math.sin(2 * j * chi);
+    // geodetic (GRS80) -> geocentric, shift, -> geodetic (WGS84)
+    var e2 = f * (2 - f), sl = Math.sin(lat), nu = a / Math.sqrt(1 - e2 * sl * sl);
+    var X = nu * Math.cos(lat) * Math.cos(lon) - 48, Y = nu * Math.cos(lat) * Math.sin(lon) + 55, Z = nu * (1 - e2) * sl + 52;
+    var fw = 1 / 298.257223563, e2w = fw * (2 - fw), p = Math.hypot(X, Y), la = Math.atan2(Z, p * (1 - e2w));
+    for (j = 0; j < 6; j++) { var s2 = Math.sin(la), nw = a / Math.sqrt(1 - e2w * s2 * s2), hh = p / Math.cos(la) - nw; la = Math.atan2(Z, p * (1 - e2w * nw / (nw + hh))); }
+    return { lat: la * 180 / Math.PI, lng: Math.atan2(Y, X) * 180 / Math.PI };
+  }
+  function atanh(x) { return 0.5 * Math.log((1 + x) / (1 - x)); }
 
   // ---- coordinates ----
   function parseLatLng(s) {
@@ -575,6 +708,17 @@ var Core = (function () {
       var la = +dms[1] + dms[2] / 60 + dms[3] / 3600, lo = +dms[5] + dms[6] / 60 + dms[7] / 3600;
       if (/s/i.test(dms[4])) la = -la; if (/w/i.test(dms[8])) lo = -lo;
       return { lat: la, lng: lo };
+    }
+    // Israeli grid (ITM) numbers, as printed on the edges of many order maps: 229,000 650,000
+    var plain = s.replace(/(\d)[,'\u2019](?=\d{3}(?!\d))/g, '$1');
+    var big = plain.replace(/[^\d.\-\s,]/g, ' ').match(/\d+(?:\.\d+)?/g);
+    if (big && big.length >= 2 && +big[0] >= 1000 && +big[1] >= 1000) {
+      var g1 = +big[0], g2 = +big[1], E = g1, N = g2;
+      if (g1 >= 350000 && g2 < 350000) { E = g2; N = g1; }
+      if (E >= 100000 && E < 350000 && N >= 350000 && N < 850000) {
+        var ll = itmToWgs84(E, N); ll.itm = { E: E, N: N }; return ll;
+      }
+      return { error: 'grid' };
     }
     var nums = s.replace(/[^\d.\-,\s]/g, ' ').match(/-?\d+(?:\.\d+)?/g);
     if (!nums || nums.length < 2) return null;
@@ -704,7 +848,7 @@ var Core = (function () {
       '</name>\n  <Style id="boundary">\n    <LineStyle><color>ff1e1eff</color><width>3</width></LineStyle>\n    <PolyStyle>' + fill +
       '<outline>1</outline></PolyStyle>\n  </Style>\n' + pm + '\n</Document>\n</kml>\n';
   }
-  return { _redMask: redMask, detect: detect, parseLatLng: parseLatLng, georef: georef, areaM2: areaM2, kml: kml, csv: csv, zip1: zip1 };
+  return { _redMask: redMask, itmToWgs84: itmToWgs84, detect: detect, parseLatLng: parseLatLng, georef: georef, areaM2: areaM2, kml: kml, csv: csv, zip1: zip1 };
 })();
 /* ==== END CORE ==== */
 
@@ -773,12 +917,12 @@ async function loadFile(file) {
     var best = 0;
     pages.forEach(function (p, i) { if (p.red > pages[best].red) best = i; });
     renderThumbs();
-    note(fn, pages.length > 1 ? 'Page ' + (best + 1) + ' has the most red, so it is shown. Pick another page below if the map is elsewhere.' : '');
+    note(fn, pages.length > 1 ? 'Page ' + (best + 1) + ' looks like the map, so it is shown. Pick another page below if the map is elsewhere.' : '');
     selectPage(best);
   } catch (err) {
     var msg = (err && err.message) || 'This file could not be opened.';
     var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
-    note(fn, msg + ' [v6' + (det ? ' · ' + det : '') + ']', 'bad');
+    note(fn, msg + ' [v7' + (det ? ' · ' + det : '') + ']', 'bad');
   }
 }
 // Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
@@ -819,7 +963,7 @@ function makePage(canvas) {
   var sx = s.getContext('2d', { willReadFrequently: true }); sx.drawImage(canvas, 0, 0, w, h);
   var id = sx.getImageData(0, 0, w, h);
   var red = 0, d = id.data;
-  for (var i = 0; i < d.length; i += 16) { var r = d[i], g = d[i + 1], b = d[i + 2]; if (r > 90 && r > g * 1.35 && r > b * 1.35) red++; }
+  for (var i = 0; i < d.length; i += 16) { var r = d[i], g = d[i + 1], b = d[i + 2]; if ((r > 90 && r > g * 1.35 && r > b * 1.35) || (b > 60 && b - Math.max(r, g) >= 20)) red++; }
   return { canvas: canvas, w: canvas.width, h: canvas.height, small: { data: d, w: w, h: h, k: k }, red: red };
 }
 function renderThumbs() {
@@ -853,29 +997,32 @@ function selectPage(i) {
 /* ---------- detection ---------- */
 S.sensAuto = true;
 function sensLabel(chosen) {
-  $('sensLabel').textContent = S.sensAuto ? 'Red sensitivity: automatic' + (chosen != null ? (chosen < 0 ? ' (only strong red)' : ' (chose ' + Math.round(chosen * 100) + '%)') : '') : 'Red sensitivity: ' + Math.round($('sens').value * 100) + '%';
+  $('sensLabel').textContent = S.sensAuto ? 'Sensitivity: automatic' + (chosen != null ? (chosen < 0 ? ' (only strong colour)' : ' (chose ' + Math.round(chosen * 100) + '%)') : '') : 'Sensitivity: ' + Math.round($('sens').value * 100) + '%';
   $('bAuto').hidden = S.sensAuto;
 }
 function detect() {
   var p = S.pages[S.page]; if (!p) return Promise.resolve();
   var st = $('detStatus');
-  note(st, 'Finding the red outline…');
+  note(st, 'Finding the marked area…');
   return new Promise(function (resolve) {
     setTimeout(function () {
       var k = p.small.k, box = null;
       if (S.box) box = { x0: S.box.x0 * k, y0: S.box.y0 * k, x1: S.box.x1 * k, y1: S.box.y1 * k };
-      var polys = Core.detect(p.small, { sensitivity: S.sensAuto ? 'auto' : +$('sens').value, box: box });
+      var polys = Core.detect(p.small, { sensitivity: S.sensAuto ? 'auto' : +$('sens').value, box: box, colour: S.colour });
       if (S.sensAuto && polys.sensitivity != null) $('sens').value = polys.sensitivity;
       sensLabel(S.sensAuto ? polys.sensitivity : null);
       S.polys = polys.map(function (poly) { return poly.map(function (q) { return { x: q.x / k, y: q.y / k }; }); });
       S.sel = null; S.hist = []; snapshot();
       if (!S.polys.length) {
-        note(st, 'No red area found. Raise the sensitivity, search inside a box, or draw the area by hand.', 'warn');
+        note(st, 'No marked area found. Choose the marking colour, raise the sensitivity, search inside a box, or draw the area by hand.', 'warn');
         $('detOpts').open = true;
       } else if (polys.support < 0.75) {
-        note(st, 'The red line is faint or broken in places, so some stretches were bridged with straight lines. Check the outline against the order and drag corners where it cuts across.', 'warn');
+        note(st, 'The line is faint or broken in places, so some stretches were bridged with straight lines. Check the outline against the order and drag corners where it cuts across.', 'warn');
       } else {
-        note(st, S.polys.length === 1 ? 'Found one area. Compare the line with the red on the order before going on.' : 'Found ' + S.polys.length + ' areas. Delete any that are not part of the closed zone.', 'ok');
+        var cn = polys.colour === 'blue' ? 'blue' : 'red';
+        note(st, (S.polys.length === 1 ? 'Found one ' + cn + ' area. Compare the line with the marking on the order before going on.' : 'Found ' + S.polys.length + ' ' + cn + ' areas. Delete any that are not part of the closed zone.') +
+          (polys.dropped ? ' A copy in a separate overview map was left out.' : '') +
+          (S.colour === 'auto' ? ' If the order is marked in another colour, choose it under “Outline missing or wrong?”.' : ''), 'ok');
       }
       update();
       resolve();
@@ -886,6 +1033,14 @@ $('bRedetect').addEventListener('click', function () { detect(); });
 $('sens').addEventListener('input', function () { S.sensAuto = false; sensLabel(); });
 $('sens').addEventListener('change', function () { S.sensAuto = false; detect(); });
 $('bAuto').addEventListener('click', function () { S.sensAuto = true; detect(); });
+S.colour = 'auto';
+[].forEach.call($('colRow').children, function (b) {
+  b.addEventListener('click', function () {
+    S.colour = b.getAttribute('data-col');
+    [].forEach.call($('colRow').children, function (x) { x.classList.toggle('pressed', x === b); });
+    detect();
+  });
+});
 
 /* ---------- history ---------- */
 function snapshot() {
@@ -1017,7 +1172,7 @@ var hints = {
   edit: 'Drag to move around, scroll or pinch to zoom. Drag a corner to adjust the outline.',
   ref: 'Click the exact spot on the order for this reference point.',
   draw: 'Click to place corners. Click the first corner to close the area. Esc cancels.',
-  box: 'Drag a box around the map. Only red inside it will be used.'
+  box: 'Drag a box around the map. Only markings inside it will be used.'
 };
 function setMode(m) {
   S.mode = m; if (m !== 'draw') S.draw = [];
@@ -1193,7 +1348,7 @@ function renderRefs() {
     var li = document.createElement('li'); li.className = 'ref';
     var pin = document.createElement('span'); pin.className = 'pin'; pin.textContent = i + 1;
     var inp = document.createElement('input'); inp.type = 'text'; inp.dir = 'ltr'; inp.inputMode = 'decimal';
-    inp.placeholder = 'Paste coordinates, e.g. 32.04871, 35.35450';
+    inp.placeholder = 'Coordinates (32.04871, 35.35450) or grid (229000 650000)';
     inp.setAttribute('aria-label', 'Coordinates of reference point ' + (i + 1));
     inp.value = r.text || (r.lat != null ? r.lat + ', ' + r.lng : '');
     var del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Remove';
@@ -1202,7 +1357,8 @@ function renderRefs() {
     inp.addEventListener('input', function () {
       r.text = inp.value;
       var ll = Core.parseLatLng(inp.value);
-      r.lat = ll ? ll.lat : null; r.lng = ll ? ll.lng : null;
+      r.lat = ll && ll.lat != null ? ll.lat : null; r.lng = ll && ll.lng != null ? ll.lng : null;
+      r.itm = ll && ll.itm || null; r.err = ll && ll.error || null;
       update();
     });
     inp.addEventListener('change', snapshot);
@@ -1225,11 +1381,11 @@ function update() {
   S.refs.forEach(function (r, i) {
     var m = $('refmsg' + i); if (!m) return;
     var t = '', cls = '';
-    if (r.lat == null) { t = r.text ? 'These are not coordinates. Copy them from Google Maps as two numbers.' : 'Waiting for coordinates.'; cls = r.text ? 'bad' : ''; }
+    if (r.lat == null) { t = !r.text ? 'Waiting for coordinates.' : r.err === 'grid' ? 'These look like grid numbers, but not the Israeli grid (ITM), whose numbers are about 100,000–350,000 and 350,000–850,000.' : 'These are not coordinates. Copy them from Google Maps as two numbers, or type the map’s grid numbers.'; cls = r.text ? 'bad' : ''; }
     else if (tr && tr.checkable) {
       var res = tr.residuals[vi];
       t = 'Off by about ' + Math.round(res) + ' m'; cls = res > 40 ? 'bad' : res > 15 ? 'warn' : '';
-    } else t = r.lat.toFixed(5) + ', ' + r.lng.toFixed(5);
+    } else t = (r.itm ? 'Israeli grid → ' : '') + r.lat.toFixed(5) + ', ' + r.lng.toFixed(5);
     if (r.lat != null) vi++;
     m.textContent = t; m.className = 'msg' + (cls ? ' ' + cls : '');
   });
