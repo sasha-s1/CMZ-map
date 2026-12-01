@@ -1,0 +1,1445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Closure order to map</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#e7ecef; --panel:#f6f8f9; --ink:#1b2730; --muted:#566570; --rule:#c6d0d6; --field:#ffffff;
+  --red:#c51f2b; --red-ink:#ffffff; --ref:#0a7884; --ref-ink:#ffffff; --work:#d5dde2; --ok:#1f7a3f; --warn:#9a5b00; --bad:#b3261e;
+  --font:"Rubik",system-ui,-apple-system,"Segoe UI","Noto Sans Hebrew",Arial,sans-serif;
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#10171c; --panel:#172027; --ink:#e1e8ec; --muted:#97a7b1; --rule:#2c3a43; --field:#0f161b;
+    --red:#ff5d63; --red-ink:#1a0b0c; --ref:#3cc4d2; --ref-ink:#06282c; --work:#0b1115; --ok:#5fd08a; --warn:#f0b456; --bad:#ff8a80;
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10171c; --panel:#172027; --ink:#e1e8ec; --muted:#97a7b1; --rule:#2c3a43; --field:#0f161b;
+  --red:#ff5d63; --red-ink:#1a0b0c; --ref:#3cc4d2; --ref-ink:#06282c; --work:#0b1115; --ok:#5fd08a; --warn:#f0b456; --bad:#ff8a80;
+  color-scheme:dark;
+}
+*,*::before,*::after{box-sizing:inherit}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font)}
+.app{display:grid;grid-template-columns:minmax(320px,390px) 1fr;height:100%}
+.panel{background:var(--panel);border-right:1px solid var(--rule);overflow:auto;padding:22px 22px 40px}
+h1{font-size:21px;line-height:1.25;font-weight:600;margin:0 0 6px;letter-spacing:-.01em}
+.lede{color:var(--muted);margin:0 0 22px;max-width:36em}
+.step{border-top:1px solid var(--rule);padding:18px 0 20px}
+.step h2{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:600;margin:0 0 10px}
+.num{flex:none;width:24px;height:24px;border-radius:50%;border:1.5px solid var(--ink);display:grid;place-items:center;font-size:13px;font-weight:600}
+.step.done .num{background:var(--ink);color:var(--panel)}
+.step.idle{opacity:.55}
+p.note{color:var(--muted);margin:0 0 12px;font-size:14px}
+button,.btn{font:inherit;font-size:14px;font-weight:500;border-radius:7px;border:1px solid var(--rule);background:var(--field);color:var(--ink);padding:7px 12px;cursor:pointer;min-height:36px}
+button:hover:not(:disabled){border-color:var(--muted)}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+button.danger{color:var(--bad)}
+button.pressed{background:var(--ref);color:var(--ref-ink);border-color:var(--ref)}
+:focus-visible{outline:2.5px solid var(--ref);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.drop{display:block;border:1.5px dashed var(--muted);border-radius:10px;padding:18px;text-align:center;cursor:pointer;color:var(--muted);background:var(--field)}
+.drop strong{color:var(--ink);font-weight:500}
+.drop.over{border-color:var(--ref);color:var(--ink)}
+.drop input{position:absolute;opacity:0;width:1px;height:1px}
+.thumbs{display:flex;gap:8px;overflow-x:auto;padding:10px 0 2px}
+.thumbs button{padding:3px;min-height:0;line-height:0;border-radius:6px}
+.thumbs button[aria-pressed="true"]{border:2px solid var(--red)}
+.thumbs canvas{width:54px;height:auto;border-radius:3px}
+label.field{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input[type=text],textarea{width:100%;font:inherit;font-size:14px;color:var(--ink);background:var(--field);border:1px solid var(--rule);border-radius:7px;padding:7px 9px}
+textarea{min-height:76px;resize:vertical}
+input[type=range]{width:100%;accent-color:var(--red)}
+.list{list-style:none;margin:10px 0;padding:0;display:grid;gap:8px}
+.ref{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center}
+.pin{width:26px;height:26px;border-radius:50%;background:var(--ref);color:var(--ref-ink);display:grid;place-items:center;font-size:13px;font-weight:600}
+.ref .msg{grid-column:2/4;font-size:12.5px;color:var(--muted);margin-top:-4px}
+.ref .msg.bad{color:var(--bad)} .ref .msg.warn{color:var(--warn)}
+.area{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:14px}
+.area .sw{display:inline-block;width:14px;height:3px;background:var(--red);vertical-align:middle;margin-right:8px;border-radius:2px}
+.status{font-size:14px;margin:10px 0 0;padding:9px 11px;border-radius:7px;background:var(--bg)}
+.status.ok{color:var(--ok)} .status.warn{color:var(--warn)} .status.bad{color:var(--bad)}
+.summary{font-size:14px;margin:12px 0}
+.summary b{font-weight:600}
+details{margin-top:12px;font-size:14px}
+summary{cursor:pointer;color:var(--muted)}
+.step ol.steps{padding-left:20px;margin:8px 0;font-size:14px}
+.step ol.steps li{margin:5px 0}
+.ver{font-size:12px;color:var(--muted);margin:28px 0 0}
+.devline{font-size:14px;color:var(--muted);margin:-12px 0 20px}
+.devline b{color:var(--ink);font-weight:500}
+button.link{border:0;background:none;padding:0;min-height:0;color:var(--ref);text-decoration:underline;font-size:inherit;font-weight:400}
+details.help{margin:12px 0 0;border:1px solid var(--rule);border-left:3px solid var(--ref);border-radius:8px;background:var(--field)}
+details.help>summary{padding:8px 11px;font-size:14px;font-weight:500;color:var(--ref)}
+.help .hb{padding:0 12px 10px;font-size:14px}
+.help .hb p,.help .hb li{margin:6px 0}
+.help .hb ol,.help .hb ul{padding-left:20px;margin:6px 0}
+.help code,.step code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;background:var(--bg);padding:1px 4px;border-radius:4px}
+.help b,.step b{font-weight:600}
+.setup{position:fixed;inset:0;z-index:50;background:rgba(10,16,20,.55);display:grid;place-items:center;padding:calc(16px + env(safe-area-inset-top,0px)) 14px calc(16px + env(safe-area-inset-bottom,0px));overflow:auto}
+.setup .card{background:var(--panel);color:var(--ink);border-radius:14px;max-width:460px;width:100%;padding:22px 20px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.setup h2{font-size:19px;font-weight:600;margin:0 0 4px}
+.setup h3{font-size:15px;font-weight:600;margin:18px 0 8px}
+.setup .sub{color:var(--muted);font-size:14px;margin:0 0 14px}
+.seg{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.seg button{min-height:46px;font-size:15px}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.setup .go{width:100%;margin-top:20px;min-height:46px;font-size:15px}
+a{color:var(--ref)}
+.work{position:relative;background:var(--work);overflow:hidden;min-height:300px}
+.work canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.tools{position:absolute;top:12px;left:12px;right:12px;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.tools button{pointer-events:auto;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:6px}
+.zoom button{width:38px;padding:0;font-size:18px;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.hint{position:absolute;left:12px;bottom:12px;max-width:min(560px,calc(100% - 160px));background:var(--panel);color:var(--ink);border:1px solid var(--rule);border-radius:8px;padding:7px 11px;font-size:13.5px}
+.hint:empty{display:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);padding:24px}
+.empty svg{display:block;margin:0 auto 12px}
+[hidden]{display:none!important}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+@media (max-width:820px){
+  html,body{height:auto}
+  .app{display:flex;flex-direction:column;height:auto}
+  .work{order:-1;height:62svh;min-height:320px;flex:none}
+  .panel{border-right:0;border-top:1px solid var(--rule)}
+  .hint{max-width:calc(100% - 172px);font-size:12.5px}
+  .tools button{min-height:32px;padding:5px 10px;font-size:13px}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="panel">
+    <h1>Closure order to map</h1>
+    <p class="lede">Turn the map attached to a closed-area order into a boundary on Google My Maps or Google Earth. Each step has instructions for your device.</p>
+    <p class="devline">Instructions for <b id="devName">your device</b> · <button class="link" id="bDevice" type="button">change</button></p>
+
+    <section class="step" id="s1">
+      <h2><span class="num">1</span>Open the order</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="application/pdf,image/png,image/jpeg,image/webp">
+        <strong>Choose a PDF or photo</strong> of the order, or drop it here
+      </label>
+      <p class="note" id="fileNote" hidden></p>
+      <div class="thumbs" id="thumbs" hidden></div>
+      <details class="help" open><summary>How to do this <span class="hdev"></span></summary><div class="hb">
+        <div data-os="windows mac">
+          <p>Click <b>Choose a PDF or photo</b>, or drag the file onto it. A PDF or screenshot works best.</p>
+          <p><b>From WhatsApp Desktop or Web:</b> click the PDF in the chat, or open the photo and click the download button. It goes to your <b>Downloads</b> folder.</p>
+        </div>
+        <div data-os="android">
+          <p>Tap <b>Choose a PDF or photo</b>, then pick the camera, your photos, or Files.</p>
+          <p><b>Photo from WhatsApp:</b> it is usually in your Gallery already.</p>
+          <p><b>PDF from WhatsApp:</b> look in <b>Downloads</b>. If it isn’t there: Internal storage › Android › media › com.whatsapp › WhatsApp › Media › <b>WhatsApp Documents</b>.</p>
+        </div>
+        <div data-os="iphone">
+          <p>Tap <b>Choose a PDF or photo</b>, then <b>Photo Library</b>, <b>Take Photo</b> or <b>Choose File</b>.</p>
+          <p><b>PDF from WhatsApp:</b> open it in WhatsApp, tap the share button, then <b>Save to Files</b>. Then use <b>Choose File</b>.</p>
+          <p><b>Photo from WhatsApp:</b> open it, tap the share button, then <b>Save</b>. Then use <b>Photo Library</b>.</p>
+        </div>
+        <p>A photo of the order should be taken straight on, not at an angle.</p>
+      </div></details>
+    </section>
+
+    <section class="step idle" id="s2">
+      <h2><span class="num">2</span>Check the outline</h2>
+      <p class="note">The red area is found automatically. Drag a corner to move it, click a small dot between corners to add one, and select a corner to delete it.</p>
+      <ul class="list" id="areas"></ul>
+      <div class="row">
+        <button id="bDelCorner" disabled>Delete corner</button>
+        <button id="bUndo" disabled>Undo</button>
+        <button id="bDraw">Draw an area by hand</button>
+      </div>
+      <details id="detOpts">
+        <summary>Outline missing or wrong?</summary>
+        <label class="field" for="sens" id="sensLabel">Red sensitivity: automatic</label>
+        <input type="range" id="sens" min="0" max="1" step="0.05" value="0.5">
+        <div class="row" style="margin-top:8px">
+          <button id="bAuto" hidden>Back to automatic</button>
+          <button id="bBox">Search only inside a box</button>
+          <button id="bRedetect">Find the outline again</button>
+        </div>
+        <p class="note" style="margin-top:8px">Raise the sensitivity for faint or broken lines, lower it if non-red parts are picked up. A box helps when red stamps or text are picked up. Finding again replaces your edits.</p>
+      </details>
+      <div class="status" id="detStatus" hidden></div>
+      <details class="help"><summary>How to edit the outline <span class="hdev"></span></summary><div class="hb">
+        <ul data-os="windows mac">
+          <li>Drag the map to move around; scroll to zoom.</li>
+          <li>Drag a corner to move it; click a small dot between corners to add one.</li>
+          <li>Click a corner, then press Delete to remove it.</li>
+          <li><span data-os="windows">Ctrl+Z</span><span data-os="mac">Cmd+Z</span> undoes.</li>
+        </ul>
+        <ul data-os="android iphone">
+          <li>Drag with one finger to move around; pinch to zoom.</li>
+          <li>Drag a corner to move it; tap a small dot between corners to add one.</li>
+          <li>Tap a corner, then <b>Delete corner</b>. <b>Undo</b> undoes.</li>
+        </ul>
+        <p>Delete extra areas, such as a red stamp, with <b>Delete</b> in the list above.</p>
+      </div></details>
+    </section>
+
+    <section class="step idle" id="s3">
+      <h2><span class="num">3</span>Place it on the map</h2>
+      <p class="note">Use at least 3 spots you can recognise both on the order and in Google Maps’ satellite view, such as road junctions or where two wadis meet, spread far apart. Use 4 or more if the order is a photo taken at an angle.</p>
+      <ul class="list" id="refs"></ul>
+      <button id="bAddRef">Add a reference point</button>
+      <div class="status" id="geoStatus" hidden></div>
+      <details class="help" open><summary>How to do this <span class="hdev"></span></summary><div class="hb">
+        <ol>
+          <li><span data-os="windows mac">Click</span><span data-os="android iphone">Tap</span> <b>Add a reference point</b>, then the exact spot on the order’s map.</li>
+          <li>Open <a href="https://www.google.com/maps" target="_blank" rel="noopener">Google Maps</a><span data-os="android iphone"> (the app)</span> and switch to the satellite view: <span data-os="windows mac">the <b>Layers</b> square at the bottom-left</span><span data-os="android iphone">the layers button at the top-right, then <b>Satellite</b></span>.</li>
+          <li data-os="windows mac">Right-click the same spot. The top line of the menu shows the coordinates, like <code>32.04871, 35.35450</code>. Click them to copy.</li>
+          <li data-os="android">Touch and hold the same spot until a red pin drops. The coordinates appear in the search box at the top; touch and hold them there to copy.</li>
+          <li data-os="iphone">Touch and hold the same spot until a red pin drops. Swipe up the <b>Dropped pin</b> panel at the bottom and tap the coordinates to copy.</li>
+          <li><span data-os="windows mac">Come back here and paste them (<span data-os="windows">Ctrl+V</span><span data-os="mac">Cmd+V</span>) into the box next to the point’s number.</span><span data-os="android iphone">Come back to this page, touch and hold the box next to the point’s number, and tap <b>Paste</b>.</span></li>
+        </ol>
+        <p>With 3 or more points, each shows how many metres it is off. Up to about 15 m is good; much more means a point is on the wrong spot or has the wrong numbers.</p>
+      </div></details>
+    </section>
+
+    <section class="step idle" id="s4">
+      <h2><span class="num">4</span>Save the boundary</h2>
+      <button id="bReadOrder" hidden>Read the name and dates from the order</button>
+      <p class="note" id="readNote" hidden></p>
+      <label class="field" for="name">Name</label>
+      <input type="text" id="name" dir="auto">
+      <label class="field" for="desc">Description</label>
+      <textarea id="desc" dir="auto"></textarea>
+      <label class="row" style="margin:10px 0 0;font-size:14px;gap:6px"><input type="checkbox" id="shade"> Shade the area (otherwise outline only)</label>
+      <div class="summary" id="summary"></div>
+      <div class="row" id="saveRow">
+        <button class="primary" id="bCsv" disabled>Download for My Maps</button>
+        <button id="bZip" disabled>Download KML (zipped)</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="bCopy" disabled>Copy KML</button>
+        <a id="gmLink" href="#" target="_blank" rel="noopener" hidden>Look at this spot in Google Maps</a>
+      </div>
+      <p class="note" id="saveNote" style="margin-top:8px" hidden></p>
+      <details>
+        <summary>Show KML text</summary>
+        <textarea id="kmlText" readonly style="min-height:140px;margin-top:8px;font-size:12px" dir="ltr"></textarea>
+      </details>
+      <details class="help" open><summary>Which file, and where it goes <span class="hdev"></span></summary><div class="hb">
+        <p><b>Download for My Maps</b> gives a <code>.csv</code> with nothing to unzip<span data-os="android iphone">: the easiest choice on a phone</span>. The <b>KML</b> keeps the boundary as an outline only and also works in Google Earth.</p>
+        <p data-os="windows">Files go to your <b>Downloads</b> folder. To unzip a <code>.zip</code>: right-click it, <b>Extract All</b>, then <b>Extract</b>.</p>
+        <p data-os="mac">Files go to your <b>Downloads</b> folder. To unzip a <code>.zip</code>, double-click it<span data-br="safari"> (Safari may already have unzipped it)</span>.</p>
+        <p data-os="android">Files go to <b>Downloads</b>, in the <span data-br="samsung"><b>My Files</b> app</span><span data-br="chrome firefox"><b>Files</b> app (<b>My Files</b> on Samsung phones)</span>. To unzip a <code>.zip</code>: tap it, then <b>Extract</b>.</p>
+        <p data-os="iphone" data-br="safari">Files go to the <b>Files</b> app › <b>Downloads</b>. To unzip a <code>.zip</code>, tap it; a folder with the <code>.kml</code> appears next to it.</p>
+        <p data-os="iphone" data-br="chrome">Files go to the <b>Files</b> app › <b>On My iPhone</b> › <b>Chrome</b>. To unzip a <code>.zip</code>, tap it; a folder with the <code>.kml</code> appears next to it.</p>
+      </div></details>
+    </section>
+
+    <section class="step idle" id="s5">
+      <h2><span class="num">5</span>Put it in Google My Maps</h2>
+      <div data-os="android iphone">
+        <p class="note">The My Maps app can’t import files, so use the My Maps website in your browser, with the desktop version switched on:</p>
+        <p class="note" data-br="chrome" data-os="android">Open the <b>⋮</b> menu (top-right, or bottom-right if the address bar is at the bottom) and tick <b>Desktop site</b>.</p>
+        <p class="note" data-br="samsung">Open the menu at the bottom-right (<b>≡</b> or <b>⋮</b>) and tap <b>Desktop version</b>.</p>
+        <p class="note" data-br="firefox">Open the <b>⋮</b> menu and turn on <b>Desktop site</b>.</p>
+        <p class="note" data-br="safari">Tap <b>aA</b> in the address bar, then <b>Request Desktop Website</b>.</p>
+        <p class="note" data-br="chrome" data-os="iphone">Tap <b>⋯</b> at the bottom-right, then <b>Request Desktop Site</b>.</p>
+      </div>
+      <ol class="steps">
+        <li>Open <a href="https://mymaps.google.com" target="_blank" rel="noopener">mymaps.google.com</a> and sign in with your Google account.</li>
+        <li><span data-os="windows mac">Click</span><span data-os="android iphone">Tap</span> <b>Create a new map</b>, then <b>Create</b> if asked.</li>
+        <li>In the panel at the top-left, <span data-os="windows mac">click</span><span data-os="android iphone">tap</span> <b>Import</b> under <b>Untitled layer</b>.<span data-os="android iphone"> If you only see a <b>LEGEND</b> button, tap it, or pinch to zoom out until the panel shows.</span></li>
+        <li>Choose the file from step 4.</li>
+        <li>For a CSV: tick <b>WKT</b> for the positions, then choose <b>name</b> for the titles.</li>
+        <li>Switch the base map to <b>Satellite</b> (under the layers in the panel).</li>
+      </ol>
+      <p class="note" data-os="android iphone">If the map opens without a panel or editing tools, the desktop version isn’t on: switch it on again on that page.</p>
+      <p class="note" data-os="windows mac">Google Earth instead: on earth.google.com, open <b>Projects</b>, <b>New project</b>, <b>Import KML file from computer</b>, and choose the <code>.kml</code>.</p>
+    </section>
+
+    <section class="step idle" id="s6">
+      <h2><span class="num">6</span>Outline only, and share</h2>
+      <p class="note"><b>Remove the shading</b> (after a CSV import): <span data-os="windows mac">point at</span><span data-os="android iphone">tap near</span> the area’s name in the My Maps panel, then the paint-bucket icon. Drag <b>Fill opacity</b> to 0%, pick a border colour, and drag <b>Border width</b> up. With several areas, first <span data-os="windows mac">click</span><span data-os="android iphone">tap</span> <b>Uniform style</b>, then the paint bucket next to <b>All items</b>.</p>
+      <p class="note"><b>Share the map:</b> name it (<b>Untitled map</b> at the top of the panel), then <b>Share</b>, turn on <b>Anyone with this link can view</b>, and copy the link. Anyone can open it on a computer or phone.</p>
+      <details class="help"><summary>If something goes wrong</summary><div class="hb">
+        <p><b>The PDF won’t open:</b> check the internet connection, or use a screenshot or photo of the map page.</p>
+        <p><b>No download buttons:</b> use <b>Copy KML</b> or <b>Show KML text</b>. On a computer, paste it into a text file and save it with a name ending in <code>.kml</code>.</p>
+        <p><b>A point is off by a lot:</b> coordinates are latitude first (around 32 here), then longitude (around 35). Check the marker is on the right spot.</p>
+        <p><b>No Import in My Maps:</b> <span data-os="windows mac">make sure you are inside a map, with the panel open.</span><span data-os="android iphone">switch on the desktop version of the site (step 5).</span></p>
+        <p>The boundary is as accurate as the order’s map and your reference points, usually within a few tens of metres.</p>
+      </div></details>
+    </section>
+    <p class="ver">Version 6 · 1 Dec 2026</p>
+  </aside>
+
+  <main class="work" id="work">
+    <canvas id="cv" aria-label="Order map workspace"></canvas>
+    <div class="empty" id="empty">
+      <div>
+        <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true"><rect x="10" y="8" width="44" height="48" rx="3" stroke="currentColor" stroke-width="2"/><path d="M20 40 L26 22 L38 20 L46 34 L36 46 Z" stroke="var(--red)" stroke-width="2.5" stroke-linejoin="round"/><circle cx="26" cy="22" r="3" fill="var(--ref)"/></svg>
+        Open an order to see its map here.
+      </div>
+    </div>
+    <div class="tools" id="tools" hidden>
+      <button id="tEdit" class="pressed">Edit outline</button>
+      <button id="tRef">Add reference point</button>
+      <button id="tDraw">Draw area</button>
+      <button id="tBox">Search box</button>
+    </div>
+    <div class="zoom" id="zoomBox" hidden>
+      <button id="zOut" aria-label="Zoom out">−</button>
+      <button id="zFit" aria-label="Fit to screen" style="font-size:13px;width:auto;padding:0 10px">Fit</button>
+      <button id="zIn" aria-label="Zoom in">+</button>
+    </div>
+    <div class="hint" id="hint" role="status"></div>
+  </main>
+</div>
+
+<div class="setup" id="setup" hidden role="dialog" aria-modal="true" aria-labelledby="setupTitle">
+  <div class="card">
+    <h2 id="setupTitle">Which device are you using?</h2>
+    <p class="sub">Each step will show instructions for it. You can change this later.</p>
+    <div class="seg" id="osSeg" role="group" aria-label="Device">
+      <button type="button" data-v="windows">Windows</button>
+      <button type="button" data-v="mac">Mac</button>
+      <button type="button" data-v="android">Android</button>
+      <button type="button" data-v="iphone">iPhone</button>
+    </div>
+    <h3 id="brTitle">Which browser?</h3>
+    <div class="seg" id="brSeg" role="group" aria-labelledby="brTitle"></div>
+    <button class="primary go" id="bStart" type="button">Start</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/build/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/build/pdf.worker.min.js"></script>
+<script>
+/* ==== CORE (shared by the page and the test harness) ==== */
+var Core = (function () {
+  function rgbToHsv(r, g, b) {
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min, h = 0;
+    if (d > 0) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    return [h, max === 0 ? 0 : d / max, max / 255];
+  }
+
+  // Binary mask of red-tinted pixels. sens in [0,1]: higher finds fainter red.
+  function redMask(data, w, h, sens, opts) {
+    var m = new Uint8Array(w * h);
+    var hueTol = 8 + 10 * sens;          // degrees either side of pure red
+    var minSat = 0.38 - 0.22 * sens;
+    var minLift = 48 - 30 * sens;
+    for (var i = 0, p = 0; i < w * h; i++, p += 4) {
+      var hsv = rgbToHsv(data[p], data[p + 1], data[p + 2]);
+      var hh = hsv[0];
+      if (sens < 0) {
+        // strict modes: only strongly red pixels (a drawn line on busy, reddish terrain)
+        var liftS = data[p] - Math.max(data[p + 1], data[p + 2]);
+        if ((hh <= 25 || hh >= 335) && hsv[1] >= 0.45 && liftS >= (opts && opts.liftT != null ? opts.liftT : 48 - 60 * sens)) m[i] = 1;
+        continue;
+      }
+      var hueOk = hh <= hueTol || hh >= 360 - hueTol * 0.8;
+      // faint lines (photos of screens, glare) are only slightly redder than their surroundings
+      var lift = data[p] - Math.max(data[p + 1], data[p + 2]);
+      if (hueOk && hsv[2] >= 0.16 && (hsv[1] >= minSat || lift >= minLift)) m[i] = 1;
+    }
+    return m;
+  }
+
+  // squared Euclidean distance to the nearest pixel where m[i] === target
+  // (Felzenszwalb & Huttenlocher); pixels outside the image count as 0
+  function edt(m, w, h, target) {
+    var INF = 1e20, f = new Float64Array(Math.max(w, h)), d = new Float64Array(w * h);
+    var v = new Int32Array(Math.max(w, h)), z = new Float64Array(Math.max(w, h) + 1), out = new Float64Array(Math.max(w, h));
+    function pass(n) {
+      var k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+      for (var q = 1; q < n; q++) {
+        var s2;
+        for (;;) { var p = v[k]; s2 = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p); if (s2 <= z[k] && k > 0) k--; else break; }
+        if (s2 <= z[k]) { v[0] = q; z[0] = -INF; z[1] = INF; k = 0; continue; }
+        k++; v[k] = q; z[k] = s2; z[k + 1] = INF;
+      }
+      k = 0;
+      for (q = 0; q < n; q++) { while (z[k + 1] < q) k++; var dq = q - v[k]; out[q] = dq * dq + f[v[k]]; }
+    }
+    var bg = target === 0;
+    for (var x = 0; x < w; x++) {
+      for (var y = 0; y < h; y++) f[y] = m[y * w + x] === target ? 0 : INF;
+      // image border acts as background when measuring distance to background
+      pass(h);
+      for (y = 0; y < h; y++) d[y * w + x] = bg ? Math.min(out[y], (y + 1) * (y + 1), (h - y) * (h - y)) : out[y];
+    }
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) f[x] = d[y * w + x];
+      pass(w);
+      for (x = 0; x < w; x++) d[y * w + x] = bg ? Math.min(out[x], (x + 1) * (x + 1), (w - x) * (w - x)) : out[x];
+    }
+    return d;
+  }
+  function dilate(m, w, h, r) {
+    var d = edt(m, w, h, 1), o = new Uint8Array(w * h), r2 = r * r + 0.5;
+    for (var i = 0; i < w * h; i++) o[i] = d[i] <= r2 ? 1 : 0;
+    return o;
+  }
+  function erode(m, w, h, r) {
+    var d = edt(m, w, h, 0), o = new Uint8Array(w * h), r2 = r * r + 0.5;
+    for (var i = 0; i < w * h; i++) o[i] = d[i] > r2 ? 1 : 0;
+    return o;
+  }
+  function fillHoles(m, w, h) {
+    var seen = new Uint8Array(w * h), q = new Int32Array(w * h), qh = 0, qt = 0;
+    function push(i) { if (!m[i] && !seen[i]) { seen[i] = 1; q[qt++] = i; } }
+    for (var x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+    for (var y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+    while (qh < qt) {
+      var i = q[qh++], x2 = i % w, y2 = (i - x2) / w;
+      if (x2 > 0) push(i - 1); if (x2 < w - 1) push(i + 1);
+      if (y2 > 0) push(i - w); if (y2 < h - 1) push(i + w);
+    }
+    var o = new Uint8Array(w * h);
+    for (var k = 0; k < w * h; k++) o[k] = m[k] || !seen[k] ? 1 : 0;
+    return o;
+  }
+  function components(m, w, h) {
+    var lab = new Int32Array(w * h), comps = [], q = new Int32Array(w * h);
+    for (var s = 0; s < w * h; s++) {
+      if (!m[s] || lab[s]) continue;
+      var id = comps.length + 1, qh = 0, qt = 0, n = 0;
+      lab[s] = id; q[qt++] = s;
+      while (qh < qt) {
+        var i = q[qh++], x = i % w, y = (i - x) / w; n++;
+        var nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
+        for (var k = 0; k < 4; k++) { var j = nb[k]; if (j >= 0 && m[j] && !lab[j]) { lab[j] = id; q[qt++] = j; } }
+      }
+      comps.push({ id: id, size: n, start: s });
+    }
+    return { lab: lab, comps: comps };
+  }
+  // Follow the pixel-edge boundary of component `id` clockwise, starting at
+  // the top edge of its first pixel in raster order. Returns corner points.
+  function trace(lab, w, h, id, start) {
+    function on(x, y) { return x >= 0 && y >= 0 && x < w && y < h && lab[y * w + x] === id; }
+    // is there a boundary edge leaving grid vertex (x,y) in direction d? (0=E,1=S,2=W,3=N)
+    function edge(x, y, d) {
+      if (d === 0) return on(x, y) && !on(x, y - 1);
+      if (d === 1) return on(x - 1, y) && !on(x, y);
+      if (d === 2) return on(x - 1, y - 1) && !on(x - 1, y);
+      return on(x, y - 1) && !on(x - 1, y - 1);
+    }
+    var DX = [1, 0, -1, 0], DY = [0, 1, 0, -1];
+    var sx = start % w, sy = (start - sx) / w;
+    var x = sx, y = sy, d = 0, pts = [], guard = 4 * (w + 1) * (h + 1);
+    do {
+      x += DX[d]; y += DY[d];
+      var nd = -1, order = [(d + 1) % 4, d, (d + 3) % 4];
+      for (var k = 0; k < 3; k++) if (edge(x, y, order[k])) { nd = order[k]; break; }
+      if (nd < 0) break;
+      if (nd !== d) pts.push([x, y]);
+      d = nd;
+    } while (!(x === sx && y === sy && d === 0) && guard-- > 0);
+    return pts;
+  }
+  function simplify(pts, eps) { // Douglas–Peucker on a closed ring
+    if (pts.length < 4) return pts.slice();
+    // split the ring at the point farthest from pts[0]
+    var far = 0, fd = -1;
+    for (var i = 1; i < pts.length; i++) {
+      var d = Math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]);
+      if (d > fd) { fd = d; far = i; }
+    }
+    function dp(a) {
+      if (a.length < 3) return a;
+      var A = a[0], B = a[a.length - 1], L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1e-9, mi = 0, md = -1;
+      for (var i = 1; i < a.length - 1; i++) {
+        var d = Math.abs((B[0] - A[0]) * (A[1] - a[i][1]) - (A[0] - a[i][0]) * (B[1] - A[1])) / L;
+        if (d > md) { md = d; mi = i; }
+      }
+      if (md <= eps) return [A, B];
+      var l = dp(a.slice(0, mi + 1)), r = dp(a.slice(mi));
+      return l.slice(0, -1).concat(r);
+    }
+    var p1 = dp(pts.slice(0, far + 1)), p2 = dp(pts.slice(far).concat([pts[0]]));
+    return p1.slice(0, -1).concat(p2.slice(0, -1));
+  }
+
+  // Detect red outlined/shaded areas. img: {data,w,h}; box optional in img coords.
+  function detectOnce(img, opts) {
+    var sens = opts.sensitivity;
+    var w = img.w, h = img.h, data = img.data;
+    var bx0 = 0, by0 = 0, bx1 = w, by1 = h;
+    if (opts.box) {
+      bx0 = Math.max(0, Math.floor(Math.min(opts.box.x0, opts.box.x1)));
+      by0 = Math.max(0, Math.floor(Math.min(opts.box.y0, opts.box.y1)));
+      bx1 = Math.min(w, Math.ceil(Math.max(opts.box.x0, opts.box.x1)));
+      by1 = Math.min(h, Math.ceil(Math.max(opts.box.y0, opts.box.y1)));
+    }
+    var m = redMask(data, w, h, sens, opts);
+    for (var y = 0; y < h; y++) for (var x = 0; x < w; x++)
+      if (x < bx0 || x >= bx1 || y < by0 || y >= by1) m[y * w + x] = 0;
+    var r0 = Math.max(2, Math.round(Math.max(w, h) * (0.004 + 0.006 * sens)));
+    var ro = Math.max(1, Math.round(r0 * 0.6));
+    // extent of the red marks, ignoring specks
+    var D = components(dilate(m, w, h, r0), w, h), ext = null;
+    if (!D.comps.length) return [];
+    var bigD = Math.max.apply(null, D.comps.map(function (c) { return c.size; }));
+    var keep = {}; D.comps.forEach(function (c) { if (c.size >= bigD * 0.05) keep[c.id] = 1; });
+    for (var i = 0; i < w * h; i++) if (m[i] && keep[D.lab[i]]) {
+      var px = i % w, py = (i - px) / w;
+      if (!ext) ext = { x0: px, y0: py, x1: px, y1: py };
+      else { if (px < ext.x0) ext.x0 = px; if (px > ext.x1) ext.x1 = px; if (py < ext.y0) ext.y0 = py; if (py > ext.y1) ext.y1 = py; }
+    }
+    if (!ext) return [];
+    var extArea = (ext.x1 - ext.x0 + 1) * (ext.y1 - ext.y0 + 1);
+    // Bridge breaks in the outline, make outlined areas solid, then shrink back.
+    // A shaded area closes at once; a faint or broken outline needs wider bridging.
+    // Stop once the area is substantial and stops growing with wider bridging.
+    var rMax = Math.max(r0, Math.round(Math.max(w, h) * 0.07)), base = m, r = r0, prev = null, prevSolid = 0;
+    for (;;) {
+      var cur = erode(fillHoles(dilate(base, w, h, r), w, h), w, h, r);
+      cur = dilate(erode(cur, w, h, ro), w, h, ro);     // drop thin specks and text strokes
+      var solid = 0; for (i = 0; i < w * h; i++) solid += cur[i];
+      if (prev && prevSolid >= 0.3 * extArea && solid < prevSolid * 1.08) { m = prev; break; }
+      if (r >= rMax) { m = cur; break; }
+      prev = cur; prevSolid = solid;
+      r = Math.min(rMax, Math.round(r * 1.6));
+    }
+    var C = components(m, w, h);
+    if (!C.comps.length) return [];
+    var big = Math.max.apply(null, C.comps.map(function (c) { return c.size; }));
+    var minSize = Math.max(big * 0.04, w * h * 0.002);
+    var out = [], near = dilate(base, w, h, 3), onRed = 0, total = 0;
+    C.comps.filter(function (c) { return c.size >= minSize; }).sort(function (a, b) { return b.size - a.size; })
+      .forEach(function (c) {
+        var ring = trace(C.lab, w, h, c.id, c.start);
+        // how much of the outline actually follows red on the order (vs. bridged gaps)
+        for (var k = 0; k < ring.length; k++) {
+          var A = ring[k], B = ring[(k + 1) % ring.length], L = Math.max(1, Math.round(Math.hypot(B[0] - A[0], B[1] - A[1]) / 2));
+          for (var t = 0; t < L; t++) {
+            var qx = Math.min(w - 1, Math.round(A[0] + (B[0] - A[0]) * t / L)), qy = Math.min(h - 1, Math.round(A[1] + (B[1] - A[1]) * t / L));
+            total++; if (near[qy * w + qx]) onRed++;
+          }
+        }
+        var s = simplify(ring, Math.max(1.8, Math.max(w, h) / 420));
+        if (s.length >= 3) out.push(s.map(function (p) { return { x: p[0], y: p[1] }; }));
+      });
+    out.support = total ? onRed / total : 0;
+    out.area = 0; C.comps.forEach(function (c) { if (c.size >= minSize) out.area += c.size; });
+    return out;
+  }
+  // sensitivity: number in [0,1], or 'auto' to try several and keep the
+  // result whose outline best follows red marks on the order
+  function detect(img, opts) {
+    opts = opts || {};
+    var auto = opts.sensitivity == null || opts.sensitivity === 'auto';
+    // auto: two "strong red only" settings (a drawn line on reddish terrain) and three
+    // ordinary ones. Among results whose outline follows red closely, take the largest
+    // area (near-ties go to the one that follows red best); otherwise the best follower.
+    var tries = auto ? [{ s: -1, liftT: 60 }, { s: -1, liftT: 45 }, { s: 0.5 }, { s: 0.7 }, { s: 0.9 }] : [{ s: opts.sensitivity }];
+    var all = [];
+    for (var t = 0; t < tries.length; t++) {
+      var o = {}; for (var k in opts) o[k] = opts[k];
+      o.sensitivity = tries[t].s; if (tries[t].liftT != null) o.liftT = tries[t].liftT;
+      var res = detectOnce(img, o); res.sensitivity = tries[t].s;
+      if (opts.debug) opts.debug(tries[t], res);
+      if (res.length) all.push(res);
+    }
+    if (!all.length) return Object.assign([], { support: 0, sensitivity: tries[0].s });
+    var good = all.filter(function (r) { return r.support >= 0.9 && r.area >= 0.01 * img.w * img.h; });
+    if (!good.length) return all.reduce(function (a, b) { return b.support > a.support + 0.03 ? b : a; });
+    var maxA = Math.max.apply(null, good.map(function (r) { return r.area; }));
+    return good.filter(function (r) { return r.area >= 0.95 * maxA; }).reduce(function (a, b) { return b.support > a.support ? b : a; });
+  }
+
+  // ---- coordinates ----
+  function parseLatLng(s) {
+    if (!s) return null;
+    s = String(s).trim();
+    var at = s.match(/@(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+    if (at) s = at[1] + ',' + at[2];
+    var q = s.match(/[?&](?:q|query|ll)=(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/);
+    if (q) s = q[1] + ',' + q[2];
+    // degrees-minutes-seconds: 32°02'55.4"N 35°21'16.2"E
+    var dms = s.match(/(\d+)[°\s]+(\d+)['′\s]+(\d+(?:\.\d+)?)["″]?\s*([NS])[\s,]+(\d+)[°\s]+(\d+)['′\s]+(\d+(?:\.\d+)?)["″]?\s*([EW])/i);
+    if (dms) {
+      var la = +dms[1] + dms[2] / 60 + dms[3] / 3600, lo = +dms[5] + dms[6] / 60 + dms[7] / 3600;
+      if (/s/i.test(dms[4])) la = -la; if (/w/i.test(dms[8])) lo = -lo;
+      return { lat: la, lng: lo };
+    }
+    var nums = s.replace(/[^\d.\-,\s]/g, ' ').match(/-?\d+(?:\.\d+)?/g);
+    if (!nums || nums.length < 2) return null;
+    var lat = parseFloat(nums[0]), lng = parseFloat(nums[1]);
+    if (!(Math.abs(lat) <= 90 && Math.abs(lng) <= 180)) return null;
+    return { lat: lat, lng: lng };
+  }
+
+  // refs: [{x,y,lat,lng}] (image px). Returns transform or null.
+  function georef(refs) {
+    var R = refs.filter(function (r) { return r.lat != null && r.lng != null; });
+    if (R.length < 2) return null;
+    var lat0 = 0, lng0 = 0;
+    R.forEach(function (r) { lat0 += r.lat; lng0 += r.lng; }); lat0 /= R.length; lng0 /= R.length;
+    var my = 111132.92 - 559.82 * Math.cos(2 * lat0 * Math.PI / 180);
+    var mx = 111412.84 * Math.cos(lat0 * Math.PI / 180) - 93.5 * Math.cos(3 * lat0 * Math.PI / 180);
+    var P = R.map(function (r) { return [r.x, -r.y]; });
+    var G = R.map(function (r) { return [(r.lng - lng0) * mx, (r.lat - lat0) * my]; });
+    var n = R.length, pc = [0, 0], gc = [0, 0];
+    for (var i = 0; i < n; i++) { pc[0] += P[i][0] / n; pc[1] += P[i][1] / n; gc[0] += G[i][0] / n; gc[1] += G[i][1] / n; }
+    var spread = 0;
+    for (i = 0; i < n; i++) spread += Math.pow(P[i][0] - pc[0], 2) + Math.pow(P[i][1] - pc[1], 2);
+    if (spread < 1e-6) return { error: 'same-spot' };
+    var method, f;
+    if (n >= 4) {
+      // least-squares affine: [E N] = [x' y' 1] * M, with x'=x-pc
+      var S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bE = [0, 0, 0], bN = [0, 0, 0];
+      for (i = 0; i < n; i++) {
+        var v = [P[i][0] - pc[0], P[i][1] - pc[1], 1];
+        for (var a = 0; a < 3; a++) { for (var b = 0; b < 3; b++) S[a][b] += v[a] * v[b]; bE[a] += v[a] * G[i][0]; bN[a] += v[a] * G[i][1]; }
+      }
+      var cE = solve3(S, bE), cN = solve3(S, bN);
+      var det2 = S[0][0] * S[1][1] - S[0][1] * S[1][0];
+      if (!cE || !cN || det2 / (spread * spread) < 0.02) {
+        method = 'similarity';
+      } else {
+        method = 'affine';
+        f = function (x, y) { var u = x - pc[0], v2 = -y - pc[1]; return [cE[0] * u + cE[1] * v2 + cE[2], cN[0] * u + cN[1] * v2 + cN[2]]; };
+        var sx = Math.hypot(cE[0], cN[0]), sy = Math.hypot(cE[1], cN[1]);
+        var tr = { method: method, f: f, scale: Math.sqrt(Math.abs(cE[0] * cN[1] - cE[1] * cN[0])), aniso: Math.max(sx, sy) / Math.min(sx, sy) };
+      }
+    }
+    if (!f || method === 'similarity') {
+      method = 'similarity';
+      var zr = 0, zi = 0;
+      for (i = 0; i < n; i++) {
+        var px = P[i][0] - pc[0], py = P[i][1] - pc[1], gx = G[i][0] - gc[0], gy = G[i][1] - gc[1];
+        zr += px * gx + py * gy; zi += px * gy - py * gx;
+      }
+      zr /= spread; zi /= spread;
+      f = function (x, y) { var u = x - pc[0], v2 = -y - pc[1]; return [gc[0] + zr * u - zi * v2, gc[1] + zi * u + zr * v2]; };
+      tr = { method: method, f: f, scale: Math.hypot(zr, zi), rotation: Math.atan2(zi, zr) * 180 / Math.PI, aniso: 1 };
+    }
+    tr.toLatLng = function (x, y) { var e = f(x, y); return { lat: lat0 + e[1] / my, lng: lng0 + e[0] / mx }; };
+    tr.toMetres = function (x, y) { return f(x, y); };
+    tr.residuals = R.map(function (r, k) { var e = f(r.x, r.y); return Math.hypot(e[0] - G[k][0], e[1] - G[k][1]); });
+    tr.checkable = (method === 'similarity' && n >= 3) || (method === 'affine' && n >= 4);
+    tr.n = n;
+    return tr;
+  }
+  function solve3(A, b) {
+    var M = A.map(function (r, i) { return r.concat([b[i]]); });
+    for (var c = 0; c < 3; c++) {
+      var p = c;
+      for (var r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+      if (Math.abs(M[p][c]) < 1e-12) return null;
+      var t = M[c]; M[c] = M[p]; M[p] = t;
+      for (r = 0; r < 3; r++) if (r !== c) { var k = M[r][c] / M[c][c]; for (var j = c; j < 4; j++) M[r][j] -= k * M[c][j]; }
+    }
+    return [M[0][3] / M[0][0], M[1][3] / M[1][1], M[2][3] / M[2][2]];
+  }
+  function areaM2(poly, tr) {
+    var p = poly.map(function (q) { return tr.toMetres(q.x, q.y); }), s = 0;
+    for (var i = 0; i < p.length; i++) { var j = (i + 1) % p.length; s += p[i][0] * p[j][1] - p[j][0] * p[i][1]; }
+    return Math.abs(s) / 2;
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]; }); }
+  function ringLatLng(poly, tr) {
+    var ll = poly.map(function (q) { return tr.toLatLng(q.x, q.y); });
+    var s = 0;
+    for (var k = 0; k < ll.length; k++) { var j = (k + 1) % ll.length; s += ll[k].lng * ll[j].lat - ll[j].lng * ll[k].lat; }
+    if (s < 0) ll = ll.slice().reverse();
+    ll.push(ll[0]);
+    return ll;
+  }
+  function csv(polys, tr, meta) {
+    function q(s) { return '"' + String(s).replace(/"/g, '""') + '"'; }
+    var rows = ['WKT,name,description'];
+    polys.forEach(function (poly, i) {
+      var w = 'POLYGON((' + ringLatLng(poly, tr).map(function (p) { return p.lng.toFixed(6) + ' ' + p.lat.toFixed(6); }).join(', ') + '))';
+      rows.push([q(w), q(polys.length > 1 ? meta.name + ' (' + (i + 1) + ')' : meta.name), q(meta.description || '')].join(','));
+    });
+    return rows.join('\r\n') + '\r\n';
+  }
+  var CRC;
+  function crc32(b) {
+    if (!CRC) { CRC = new Uint32Array(256); for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; CRC[n] = c >>> 0; } }
+    var x = 0xFFFFFFFF; for (var i = 0; i < b.length; i++) x = CRC[(x ^ b[i]) & 255] ^ (x >>> 8);
+    return (x ^ 0xFFFFFFFF) >>> 0;
+  }
+  // single-file zip, stored (no compression); name and data are Uint8Arrays
+  function zip1(name, data) {
+    var crc = crc32(data), n = name.length, d = data.length;
+    var out = new Uint8Array(30 + n + d + 46 + n + 22), v = new DataView(out.buffer), o = 0;
+    function u32(x) { v.setUint32(o, x, true); o += 4; } function u16(x) { v.setUint16(o, x, true); o += 2; }
+    u32(0x04034b50); u16(20); u16(0x0800); u16(0); u16(0); u16(0x21); u32(crc); u32(d); u32(d); u16(n); u16(0);
+    out.set(name, o); o += n; out.set(data, o); o += d;
+    var cd = o;
+    u32(0x02014b50); u16(20); u16(20); u16(0x0800); u16(0); u16(0); u16(0x21); u32(crc); u32(d); u32(d); u16(n); u16(0); u16(0); u16(0); u16(0); u32(0); u32(0);
+    out.set(name, o); o += n;
+    var cdl = o - cd;
+    u32(0x06054b50); u16(0); u16(0); u16(1); u16(1); u32(cdl); u32(cd); u16(0);
+    return out;
+  }
+  function kml(polys, tr, meta) {
+    var fill = meta.shade ? '<fill>1</fill><color>551e1eff</color>' : '<fill>0</fill>';
+    var pm = polys.map(function (poly, i) {
+      var ll = ringLatLng(poly, tr);
+      var coords = ll.map(function (p) { return p.lng.toFixed(6) + ',' + p.lat.toFixed(6) + ',0'; }).join(' ');
+      var nm = polys.length > 1 ? meta.name + ' (' + (i + 1) + ')' : meta.name;
+      return '  <Placemark>\n    <name>' + esc(nm) + '</name>\n' +
+        (meta.description ? '    <description>' + esc(meta.description) + '</description>\n' : '') +
+        '    <styleUrl>#boundary</styleUrl>\n    <Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>' +
+        coords + '</coordinates></LinearRing></outerBoundaryIs></Polygon>\n  </Placemark>';
+    }).join('\n');
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">\n<Document>\n  <name>' + esc(meta.name) +
+      '</name>\n  <Style id="boundary">\n    <LineStyle><color>ff1e1eff</color><width>3</width></LineStyle>\n    <PolyStyle>' + fill +
+      '<outline>1</outline></PolyStyle>\n  </Style>\n' + pm + '\n</Document>\n</kml>\n';
+  }
+  return { _redMask: redMask, detect: detect, parseLatLng: parseLatLng, georef: georef, areaM2: areaM2, kml: kml, csv: csv, zip1: zip1 };
+})();
+/* ==== END CORE ==== */
+
+
+</script>
+<script>
+(function () {
+'use strict';
+var $ = function (id) { return document.getElementById(id); };
+var cv = $('cv'), ctx = cv.getContext('2d'), work = $('work');
+var S = { pages: [], page: -1, polys: [], refs: [], mode: 'edit', v: { s: 1, tx: 0, ty: 0 }, box: null, sel: null,
+  draw: [], hover: null, hist: [], fileName: '', boxDraft: null, nameTouched: false, descTouched: false };
+var caps = { downloads: null, sample: null };
+// opened as a plain file in a browser, outside Claude: ordinary download links work there
+var standalone = !window.claude && window.top === window;
+if (standalone) $('bZip').textContent = 'Download KML';
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+/* ---------- loading ---------- */
+var drop = $('drop');
+$('file').addEventListener('change', function (e) { if (e.target.files[0]) loadFile(e.target.files[0]); e.target.value = ''; });
+['dragenter', 'dragover'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+['dragleave', 'drop'].forEach(function (t) { drop.addEventListener(t, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+drop.addEventListener('drop', function (e) { var f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+work.addEventListener('dragover', function (e) { e.preventDefault(); });
+work.addEventListener('drop', function (e) { e.preventDefault(); var f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+
+function note(el, text, cls) { el.textContent = text; el.className = el.className.split(' ')[0] + (cls ? ' ' + cls : ''); el.hidden = !text; }
+
+async function loadFile(file) {
+  var fn = $('fileNote');
+  note(fn, 'Opening ' + file.name + '…');
+  try {
+    var pages = [];
+    var isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf) {
+      if (!window.pdfjsLib) throw new Error('The PDF reader did not load. Check your connection, or use a photo or screenshot of the map instead.');
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@2.16.105/build/pdf.worker.min.js';
+      var buf = await file.arrayBuffer();
+      var doc = await pdfjsLib.getDocument({ data: buf }).promise;
+      var n = Math.min(doc.numPages, 12);
+      for (var i = 1; i <= n; i++) {
+        var pg = await doc.getPage(i);
+        var vp1 = pg.getViewport({ scale: 1 });
+        var sc = Math.min(4, 2200 / Math.max(vp1.width, vp1.height));
+        var vp = pg.getViewport({ scale: sc });
+        var c = document.createElement('canvas');
+        c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+        var cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+        await pg.render({ canvasContext: cx, viewport: vp }).promise;
+        pages.push(makePage(c));
+      }
+      if (doc.numPages > n) note(fn, 'Showing the first ' + n + ' pages.');
+    } else {
+      var bmp = await loadImage(file);
+      var c2 = document.createElement('canvas');
+      var k = Math.min(1, 3000 / Math.max(bmp.width, bmp.height));
+      c2.width = Math.round(bmp.width * k); c2.height = Math.round(bmp.height * k);
+      c2.getContext('2d').drawImage(bmp, 0, 0, c2.width, c2.height);
+      pages.push(makePage(c2));
+    }
+    if (!pages.length) throw new Error('This file has no pages.');
+    S.pages = pages; S.page = -1; S.polys = []; S.refs = []; S.fileName = file.name.replace(/\.[^.]+$/, '');
+    S.nameTouched = false; S.descTouched = false;
+    var best = 0;
+    pages.forEach(function (p, i) { if (p.red > pages[best].red) best = i; });
+    renderThumbs();
+    note(fn, pages.length > 1 ? 'Page ' + (best + 1) + ' has the most red, so it is shown. Pick another page below if the map is elsewhere.' : '');
+    selectPage(best);
+  } catch (err) {
+    var msg = (err && err.message) || 'This file could not be opened.';
+    var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
+    note(fn, msg + ' [v6' + (det ? ' · ' + det : '') + ']', 'bad');
+  }
+}
+// Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
+// blob: image URLs, so try several ways to decode the photo before giving up.
+function imgFromUrl(url) {
+  return new Promise(function (res, rej) {
+    var im = new Image();
+    im.onload = function () { if (im.naturalWidth) res(im); else rej(new Error('empty')); };
+    im.onerror = function () { rej(new Error('decode')); };
+    im.src = url;
+  });
+}
+function readDataUrl(file) {
+  return new Promise(function (res, rej) {
+    var r = new FileReader();
+    r.onload = function () { res(r.result); };
+    r.onerror = function () { rej(r.error || new Error('read')); };
+    r.readAsDataURL(file);
+  });
+}
+async function loadImage(file) {
+  var why = [];
+  if (window.createImageBitmap) {
+    try { var bmp = await createImageBitmap(file); if (bmp.width) return bmp; why.push('bitmap empty'); } catch (e) { why.push('bitmap: ' + ((e && (e.name || e.message)) || 'failed')); }
+  } else why.push('no bitmap');
+  var url = null;
+  try { url = URL.createObjectURL(file); return await imgFromUrl(url); } catch (e) { why.push('blob: ' + ((e && e.message) || 'failed')); }
+  finally { if (url) try { URL.revokeObjectURL(url); } catch (e) {} }
+  try { return await imgFromUrl(await readDataUrl(file)); } catch (e) { why.push('data: ' + ((e && (e.name || e.message)) || 'failed')); }
+  var err = new Error('This image could not be read here. On an iPhone, open the tool from its link in Safari instead of from WhatsApp or Files.');
+  err.details = why.join('; ') + '; file ' + (file.type || 'no type') + ', ' + file.size + ' bytes';
+  throw err;
+}
+function makePage(canvas) {
+  var k = Math.min(1, 800 / Math.max(canvas.width, canvas.height));
+  var w = Math.max(1, Math.round(canvas.width * k)), h = Math.max(1, Math.round(canvas.height * k));
+  var s = document.createElement('canvas'); s.width = w; s.height = h;
+  var sx = s.getContext('2d', { willReadFrequently: true }); sx.drawImage(canvas, 0, 0, w, h);
+  var id = sx.getImageData(0, 0, w, h);
+  var red = 0, d = id.data;
+  for (var i = 0; i < d.length; i += 16) { var r = d[i], g = d[i + 1], b = d[i + 2]; if (r > 90 && r > g * 1.35 && r > b * 1.35) red++; }
+  return { canvas: canvas, w: canvas.width, h: canvas.height, small: { data: d, w: w, h: h, k: k }, red: red };
+}
+function renderThumbs() {
+  var t = $('thumbs'); t.innerHTML = '';
+  t.hidden = S.pages.length < 2;
+  S.pages.forEach(function (p, i) {
+    var b = document.createElement('button'); b.type = 'button';
+    b.setAttribute('aria-label', 'Page ' + (i + 1)); b.setAttribute('aria-pressed', 'false');
+    var c = document.createElement('canvas'); c.width = 108; c.height = Math.round(108 * p.h / p.w);
+    c.getContext('2d').drawImage(p.canvas, 0, 0, c.width, c.height);
+    b.appendChild(c);
+    b.addEventListener('click', function () { if (i !== S.page) selectPage(i); });
+    t.appendChild(b);
+  });
+}
+function selectPage(i) {
+  // each page keeps its own outline and reference points
+  var prev = S.pages[S.page];
+  if (prev && S.page !== i) prev.state = { polys: S.polys, refs: S.refs, box: S.box, hist: S.hist };
+  S.page = i; S.sel = null; S.draw = [];
+  [].forEach.call($('thumbs').children, function (b, j) { b.setAttribute('aria-pressed', j === i ? 'true' : 'false'); });
+  $('empty').hidden = true; $('tools').hidden = false; $('zoomBox').hidden = false;
+  if (!S.nameTouched) $('name').value = S.fileName;
+  setMode('edit');
+  sizeCanvas();
+  var st = S.pages[i].state;
+  if (st) { S.polys = st.polys; S.refs = st.refs; S.box = st.box; S.hist = st.hist; $('bUndo').disabled = S.hist.length < 2; fit(); renderRefs(); update(); }
+  else { S.refs = []; S.box = null; S.polys = []; renderRefs(); update(); detect().then(function () { if (S.pages[i] && S.page === i) fit(); }); }
+}
+
+/* ---------- detection ---------- */
+S.sensAuto = true;
+function sensLabel(chosen) {
+  $('sensLabel').textContent = S.sensAuto ? 'Red sensitivity: automatic' + (chosen != null ? (chosen < 0 ? ' (only strong red)' : ' (chose ' + Math.round(chosen * 100) + '%)') : '') : 'Red sensitivity: ' + Math.round($('sens').value * 100) + '%';
+  $('bAuto').hidden = S.sensAuto;
+}
+function detect() {
+  var p = S.pages[S.page]; if (!p) return Promise.resolve();
+  var st = $('detStatus');
+  note(st, 'Finding the red outline…');
+  return new Promise(function (resolve) {
+    setTimeout(function () {
+      var k = p.small.k, box = null;
+      if (S.box) box = { x0: S.box.x0 * k, y0: S.box.y0 * k, x1: S.box.x1 * k, y1: S.box.y1 * k };
+      var polys = Core.detect(p.small, { sensitivity: S.sensAuto ? 'auto' : +$('sens').value, box: box });
+      if (S.sensAuto && polys.sensitivity != null) $('sens').value = polys.sensitivity;
+      sensLabel(S.sensAuto ? polys.sensitivity : null);
+      S.polys = polys.map(function (poly) { return poly.map(function (q) { return { x: q.x / k, y: q.y / k }; }); });
+      S.sel = null; S.hist = []; snapshot();
+      if (!S.polys.length) {
+        note(st, 'No red area found. Raise the sensitivity, search inside a box, or draw the area by hand.', 'warn');
+        $('detOpts').open = true;
+      } else if (polys.support < 0.75) {
+        note(st, 'The red line is faint or broken in places, so some stretches were bridged with straight lines. Check the outline against the order and drag corners where it cuts across.', 'warn');
+      } else {
+        note(st, S.polys.length === 1 ? 'Found one area. Compare the line with the red on the order before going on.' : 'Found ' + S.polys.length + ' areas. Delete any that are not part of the closed zone.', 'ok');
+      }
+      update();
+      resolve();
+    }, 30);
+  });
+}
+$('bRedetect').addEventListener('click', function () { detect(); });
+$('sens').addEventListener('input', function () { S.sensAuto = false; sensLabel(); });
+$('sens').addEventListener('change', function () { S.sensAuto = false; detect(); });
+$('bAuto').addEventListener('click', function () { S.sensAuto = true; detect(); });
+
+/* ---------- history ---------- */
+function snapshot() {
+  S.hist.push(JSON.stringify({ polys: S.polys, refs: S.refs }));
+  if (S.hist.length > 80) S.hist.shift();
+  $('bUndo').disabled = S.hist.length < 2;
+}
+function undo() {
+  if (S.hist.length < 2) return;
+  S.hist.pop();
+  var st = JSON.parse(S.hist[S.hist.length - 1]);
+  S.polys = st.polys; S.refs = st.refs; S.sel = null;
+  $('bUndo').disabled = S.hist.length < 2;
+  renderRefs(); update();
+}
+$('bUndo').addEventListener('click', undo);
+
+/* ---------- view ---------- */
+var dpr = 1, cw = 0, ch = 0;
+function sizeCanvas() {
+  var r = work.getBoundingClientRect();
+  dpr = window.devicePixelRatio || 1; cw = r.width; ch = r.height;
+  cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  draw();
+}
+new ResizeObserver(function () { var oldW = cw, oldH = ch; sizeCanvas(); if (S.page >= 0 && oldW && (Math.abs(oldW - cw) > 1 || Math.abs(oldH - ch) > 1)) { S.v.tx += (cw - oldW) / 2; S.v.ty += (ch - oldH) / 2; draw(); } }).observe(work);
+function fit() {
+  var p = S.pages[S.page]; if (!p) return;
+  var target = null;
+  var all = [].concat.apply([], S.polys);
+  // fit to the detected area with margin if there is one, else the page
+  if (all.length) {
+    var xs = all.map(function (q) { return q.x; }), ys = all.map(function (q) { return q.y; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var mx = (x1 - x0) * 0.35 + 40, my = (y1 - y0) * 0.35 + 40;
+    target = { x0: Math.max(0, x0 - mx), y0: Math.max(0, y0 - my), x1: Math.min(p.w, x1 + mx), y1: Math.min(p.h, y1 + my) };
+  } else target = { x0: 0, y0: 0, x1: p.w, y1: p.h };
+  var pad = 20, top = 60;
+  var s = Math.min((cw - 2 * pad) / (target.x1 - target.x0), (ch - top - 60) / (target.y1 - target.y0));
+  S.v.s = s;
+  S.v.tx = (cw - (target.x1 - target.x0) * s) / 2 - target.x0 * s;
+  S.v.ty = top + (ch - top - 60 - (target.y1 - target.y0) * s) / 2 - target.y0 * s;
+  draw();
+}
+function zoomAt(f, sx, sy) {
+  var s2 = Math.max(0.05, Math.min(40, S.v.s * f)); f = s2 / S.v.s;
+  S.v.tx = sx - (sx - S.v.tx) * f; S.v.ty = sy - (sy - S.v.ty) * f; S.v.s = s2; draw();
+}
+$('zIn').addEventListener('click', function () { zoomAt(1.4, cw / 2, ch / 2); });
+$('zOut').addEventListener('click', function () { zoomAt(1 / 1.4, cw / 2, ch / 2); });
+$('zFit').addEventListener('click', fit);
+function toS(q) { return { x: q.x * S.v.s + S.v.tx, y: q.y * S.v.s + S.v.ty }; }
+function toI(q) { return { x: (q.x - S.v.tx) / S.v.s, y: (q.y - S.v.ty) / S.v.s }; }
+
+/* ---------- drawing ---------- */
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  var p = S.pages[S.page]; if (!p) return;
+  ctx.setTransform(dpr * S.v.s, 0, 0, dpr * S.v.s, dpr * S.v.tx, dpr * S.v.ty);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(p.canvas, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  var red = css('--red'), ref = css('--ref'), ink = css('--ink');
+  var editing = S.mode === 'edit';
+  // search box
+  var bx = S.boxDraft || S.box;
+  if (bx) {
+    var a = toS({ x: bx.x0, y: bx.y0 }), b = toS({ x: bx.x1, y: bx.y1 });
+    ctx.save(); ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = ref;
+    ctx.strokeRect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y)); ctx.restore();
+  }
+  // areas
+  S.polys.forEach(function (poly, pi) {
+    var pts = poly.map(toS);
+    ctx.beginPath(); pts.forEach(function (q, i) { i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); }); ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke();
+    ctx.lineWidth = 2.5; ctx.strokeStyle = red; ctx.stroke();
+    if (!editing) return;
+    // midpoints where edges are long enough to grab
+    ctx.lineWidth = 1.5;
+    pts.forEach(function (q, i) {
+      var r = pts[(i + 1) % pts.length];
+      if (Math.hypot(r.x - q.x, r.y - q.y) < 34) return;
+      ctx.beginPath(); ctx.arc((q.x + r.x) / 2, (q.y + r.y) / 2, 3.5, 0, 7);
+      ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fill(); ctx.strokeStyle = red; ctx.stroke();
+    });
+    var lens = pts.map(function (q, i) { var r = pts[(i + 1) % pts.length]; return Math.hypot(r.x - q.x, r.y - q.y); }).sort(function (a, b) { return a - b; });
+    var crowded = lens[Math.floor(lens.length / 2)] < 16;
+    pts.forEach(function (q, i) {
+      var sel = S.sel && S.sel.p === pi && S.sel.i === i;
+      if (crowded && !sel) { ctx.beginPath(); ctx.arc(q.x, q.y, 2.2, 0, 7); ctx.fillStyle = '#fff'; ctx.fill(); return; }
+      ctx.beginPath(); ctx.rect(q.x - (sel ? 6 : 4), q.y - (sel ? 6 : 4), sel ? 12 : 8, sel ? 12 : 8);
+      ctx.fillStyle = sel ? red : '#fff'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = red; ctx.stroke();
+    });
+  });
+  // area being drawn
+  if (S.draw.length) {
+    var dp = S.draw.map(toS);
+    ctx.beginPath(); dp.forEach(function (q, i) { i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y); });
+    if (S.hover) ctx.lineTo(S.hover.x, S.hover.y);
+    ctx.lineWidth = 2.5; ctx.strokeStyle = red; ctx.setLineDash([7, 5]); ctx.stroke(); ctx.setLineDash([]);
+    dp.forEach(function (q, i) {
+      ctx.beginPath(); ctx.arc(q.x, q.y, i === 0 ? 7 : 4, 0, 7);
+      ctx.fillStyle = i === 0 ? 'rgba(255,255,255,.9)' : red; ctx.fill(); ctx.strokeStyle = red; ctx.lineWidth = 2; ctx.stroke();
+    });
+  }
+  // reference points
+  ctx.font = '600 12px ' + css('--font');
+  S.refs.forEach(function (r, i) {
+    var q = toS(r);
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.85)';
+    ctx.beginPath(); ctx.arc(q.x, q.y, 9, 0, 7); ctx.moveTo(q.x - 16, q.y); ctx.lineTo(q.x - 4, q.y); ctx.moveTo(q.x + 4, q.y); ctx.lineTo(q.x + 16, q.y);
+    ctx.moveTo(q.x, q.y - 16); ctx.lineTo(q.x, q.y - 4); ctx.moveTo(q.x, q.y + 4); ctx.lineTo(q.x, q.y + 16); ctx.stroke();
+    ctx.lineWidth = 1.6; ctx.strokeStyle = ref; ctx.stroke();
+    var lbl = String(i + 1), lw = ctx.measureText(lbl).width + 10;
+    ctx.fillStyle = ref; roundRect(q.x + 11, q.y - 27, lw, 18, 4); ctx.fill();
+    ctx.fillStyle = css('--ref-ink'); ctx.fillText(lbl, q.x + 16, q.y - 14);
+  });
+}
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+/* ---------- modes ---------- */
+var hints = {
+  edit: 'Drag to move around, scroll or pinch to zoom. Drag a corner to adjust the outline.',
+  ref: 'Click the exact spot on the order for this reference point.',
+  draw: 'Click to place corners. Click the first corner to close the area. Esc cancels.',
+  box: 'Drag a box around the map. Only red inside it will be used.'
+};
+function setMode(m) {
+  S.mode = m; if (m !== 'draw') S.draw = [];
+  [['tEdit', 'edit'], ['tRef', 'ref'], ['tDraw', 'draw'], ['tBox', 'box']].forEach(function (x) { $(x[0]).classList.toggle('pressed', x[1] === m); });
+  $('bDraw').classList.toggle('pressed', m === 'draw'); $('bBox').classList.toggle('pressed', m === 'box'); $('bAddRef').classList.toggle('pressed', m === 'ref');
+  $('hint').textContent = S.page >= 0 ? hints[m] : '';
+  cv.style.cursor = m === 'edit' ? 'grab' : 'crosshair';
+  draw();
+}
+$('tEdit').addEventListener('click', function () { setMode('edit'); });
+$('tRef').addEventListener('click', function () { setMode(S.mode === 'ref' ? 'edit' : 'ref'); });
+$('tDraw').addEventListener('click', function () { setMode(S.mode === 'draw' ? 'edit' : 'draw'); });
+$('tBox').addEventListener('click', function () { setMode(S.mode === 'box' ? 'edit' : 'box'); });
+$('bDraw').addEventListener('click', function () { setMode(S.mode === 'draw' ? 'edit' : 'draw'); });
+$('bBox').addEventListener('click', function () { setMode(S.mode === 'box' ? 'edit' : 'box'); });
+$('bAddRef').addEventListener('click', function () { setMode(S.mode === 'ref' ? 'edit' : 'ref'); if (window.matchMedia('(max-width:820px)').matches) work.scrollIntoView({ behavior: 'smooth' }); });
+
+/* ---------- pointer interaction ---------- */
+var ptrs = new Map(), drag = null;
+function pos(e) { var r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+function hitRef(p) { for (var i = S.refs.length - 1; i >= 0; i--) { var q = toS(S.refs[i]); if (Math.hypot(q.x - p.x, q.y - p.y) < 13) return i; } return -1; }
+function hitVertex(p) {
+  var best = null, bd = 11;
+  S.polys.forEach(function (poly, pi) { poly.forEach(function (v, i) { var q = toS(v), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < bd) { bd = d; best = { p: pi, i: i }; } }); });
+  return best;
+}
+function hitMid(p) {
+  for (var pi = 0; pi < S.polys.length; pi++) {
+    var poly = S.polys[pi];
+    for (var i = 0; i < poly.length; i++) {
+      var a = toS(poly[i]), b = toS(poly[(i + 1) % poly.length]);
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 34) continue;
+      if (Math.hypot((a.x + b.x) / 2 - p.x, (a.y + b.y) / 2 - p.y) < 9) return { p: pi, i: i };
+    }
+  }
+  return null;
+}
+cv.addEventListener('pointerdown', function (e) {
+  if (S.page < 0) return;
+  cv.setPointerCapture(e.pointerId);
+  var p = pos(e); ptrs.set(e.pointerId, p);
+  if (ptrs.size === 2) {
+    var a = Array.from(ptrs.values());
+    drag = { type: 'pinch', d: Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), c: { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 }, moved: true };
+    return;
+  }
+  drag = { type: 'pan', sx: p.x, sy: p.y, lx: p.x, ly: p.y, moved: false, before: null };
+  if (S.mode === 'edit') {
+    var r = hitRef(p), v, m;
+    if (r >= 0) { drag.type = 'ref'; drag.i = r; drag.before = JSON.stringify({ polys: S.polys, refs: S.refs }); }
+    else if ((v = hitVertex(p))) { drag.type = 'vertex'; drag.v = v; S.sel = v; drag.before = true; updateSel(); }
+    else if ((m = hitMid(p))) {
+      var poly = S.polys[m.p], a2 = poly[m.i], b2 = poly[(m.i + 1) % poly.length];
+      poly.splice(m.i + 1, 0, { x: (a2.x + b2.x) / 2, y: (a2.y + b2.y) / 2 });
+      S.sel = { p: m.p, i: m.i + 1 }; drag.type = 'vertex'; drag.v = S.sel; drag.moved = true; drag.inserted = true; updateSel();
+    } else cv.style.cursor = 'grabbing';
+  } else if (S.mode === 'box') {
+    var ip = toI(p); drag.type = 'box'; drag.o = ip; S.boxDraft = { x0: ip.x, y0: ip.y, x1: ip.x, y1: ip.y };
+  }
+  draw();
+});
+cv.addEventListener('pointermove', function (e) {
+  var p = pos(e);
+  if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
+  if (S.mode === 'draw') { S.hover = p; if (!drag) draw(); }
+  if (!drag) {
+    if (S.mode === 'edit' && S.page >= 0) cv.style.cursor = hitRef(p) >= 0 || hitVertex(p) || hitMid(p) ? 'move' : 'grab';
+    return;
+  }
+  if (drag.type === 'pinch') {
+    var a = Array.from(ptrs.values()); if (a.length < 2) return;
+    var d = Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y), c = { x: (a[0].x + a[1].x) / 2, y: (a[0].y + a[1].y) / 2 };
+    S.v.tx += c.x - drag.c.x; S.v.ty += c.y - drag.c.y;
+    zoomAt(d / drag.d, c.x, c.y); drag.d = d; drag.c = c; return;
+  }
+  if (!drag.moved && Math.hypot(p.x - drag.sx, p.y - drag.sy) > 4) drag.moved = true;
+  if (!drag.moved) return;
+  var ip = toI(p);
+  if (drag.type === 'pan') { S.v.tx += p.x - drag.lx; S.v.ty += p.y - drag.ly; }
+  else if (drag.type === 'vertex') { var q = S.polys[drag.v.p][drag.v.i]; q.x = ip.x; q.y = ip.y; }
+  else if (drag.type === 'ref') { S.refs[drag.i].x = ip.x; S.refs[drag.i].y = ip.y; }
+  else if (drag.type === 'box') { S.boxDraft.x1 = ip.x; S.boxDraft.y1 = ip.y; }
+  drag.lx = p.x; drag.ly = p.y;
+  draw();
+});
+function endPtr(e) {
+  ptrs.delete(e.pointerId);
+  if (!drag) return;
+  if (drag.type === 'pinch') { if (ptrs.size === 0) drag = null; return; }
+  var d = drag; drag = null;
+  var p = pos(e), ip = toI(p);
+  if (d.type === 'pan' && !d.moved) click(ip, p);
+  if ((d.type === 'vertex' || d.type === 'ref') && d.moved) { snapshot(); update(); }
+  if (d.type === 'box') {
+    var b = S.boxDraft; S.boxDraft = null;
+    if (Math.abs(b.x1 - b.x0) * S.v.s > 12 && Math.abs(b.y1 - b.y0) * S.v.s > 12) {
+      S.box = { x0: Math.min(b.x0, b.x1), y0: Math.min(b.y0, b.y1), x1: Math.max(b.x0, b.x1), y1: Math.max(b.y0, b.y1) };
+      setMode('edit'); detect();
+    }
+  }
+  if (S.mode === 'edit') cv.style.cursor = 'grab';
+  draw();
+}
+cv.addEventListener('pointerup', endPtr);
+cv.addEventListener('pointercancel', endPtr);
+cv.addEventListener('pointerleave', function () { if (S.mode === 'draw') { S.hover = null; draw(); } });
+cv.addEventListener('wheel', function (e) {
+  if (S.page < 0) return; e.preventDefault();
+  var p = pos(e);
+  if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), p.x, p.y);
+  else { S.v.tx -= e.deltaX; draw(); }
+}, { passive: false });
+
+function click(ip, p) {
+  if (S.mode === 'edit') { if (S.sel) { S.sel = null; updateSel(); } return; }
+  if (S.mode === 'ref') {
+    S.refs.push({ x: ip.x, y: ip.y, lat: null, lng: null, text: '' });
+    snapshot(); setMode('edit'); renderRefs(); update();
+    var inp = $('refs').querySelectorAll('input'); var last = inp[inp.length - 1];
+    if (last) { last.focus({ preventScroll: !window.matchMedia('(max-width:820px)').matches }); }
+    return;
+  }
+  if (S.mode === 'draw') {
+    if (S.draw.length >= 3) { var f = toS(S.draw[0]); if (Math.hypot(f.x - p.x, f.y - p.y) < 12) { finishDraw(); return; } }
+    S.draw.push(ip); draw();
+  }
+}
+function finishDraw() {
+  if (S.draw.length >= 3) { S.polys.push(S.draw.slice()); snapshot(); }
+  S.draw = []; setMode('edit'); update();
+}
+document.addEventListener('keydown', function (e) {
+  var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+  if (e.key === 'Escape') { if (S.mode === 'draw' && S.draw.length >= 3) finishDraw(); else setMode('edit'); }
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) { e.preventDefault(); delCorner(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
+  else if (e.key === 'Enter' && S.mode === 'draw') finishDraw();
+});
+function delCorner() {
+  if (!S.sel) return;
+  var poly = S.polys[S.sel.p]; if (!poly) return;
+  if (poly.length <= 3) { $('hint').textContent = 'An area needs at least three corners. Use Delete next to the area to remove it.'; return; }
+  poly.splice(S.sel.i, 1); S.sel = null; snapshot(); update();
+}
+$('bDelCorner').addEventListener('click', delCorner);
+function updateSel() { $('bDelCorner').disabled = !S.sel; }
+
+/* ---------- panel: areas ---------- */
+function renderAreas(tr) {
+  var ul = $('areas'); ul.innerHTML = '';
+  S.polys.forEach(function (poly, i) {
+    var li = document.createElement('li'); li.className = 'area';
+    var span = document.createElement('span');
+    var sw = document.createElement('span'); sw.className = 'sw'; span.appendChild(sw);
+    var txt = 'Area ' + (i + 1) + ', ' + poly.length + ' corners';
+    if (tr) txt += ', about ' + fmtArea(Core.areaM2(poly, tr));
+    span.appendChild(document.createTextNode(txt));
+    var b = document.createElement('button'); b.className = 'danger'; b.textContent = 'Delete';
+    b.setAttribute('aria-label', 'Delete area ' + (i + 1));
+    b.addEventListener('click', function () { S.polys.splice(i, 1); S.sel = null; snapshot(); update(); });
+    li.appendChild(span); li.appendChild(b); ul.appendChild(li);
+  });
+}
+function fmtArea(m2) {
+  var dn = m2 / 1000;
+  return (dn >= 100 ? Math.round(dn).toLocaleString('en') : dn.toFixed(1)) + ' dunams (' + (m2 / 1e6).toFixed(2) + ' km²)';
+}
+
+/* ---------- panel: reference points ---------- */
+function renderRefs() {
+  var ul = $('refs'); ul.innerHTML = '';
+  S.refs.forEach(function (r, i) {
+    var li = document.createElement('li'); li.className = 'ref';
+    var pin = document.createElement('span'); pin.className = 'pin'; pin.textContent = i + 1;
+    var inp = document.createElement('input'); inp.type = 'text'; inp.dir = 'ltr'; inp.inputMode = 'decimal';
+    inp.placeholder = 'Paste coordinates, e.g. 32.04871, 35.35450';
+    inp.setAttribute('aria-label', 'Coordinates of reference point ' + (i + 1));
+    inp.value = r.text || (r.lat != null ? r.lat + ', ' + r.lng : '');
+    var del = document.createElement('button'); del.className = 'danger'; del.textContent = 'Remove';
+    del.setAttribute('aria-label', 'Remove reference point ' + (i + 1));
+    var msg = document.createElement('div'); msg.className = 'msg'; msg.id = 'refmsg' + i;
+    inp.addEventListener('input', function () {
+      r.text = inp.value;
+      var ll = Core.parseLatLng(inp.value);
+      r.lat = ll ? ll.lat : null; r.lng = ll ? ll.lng : null;
+      update();
+    });
+    inp.addEventListener('change', snapshot);
+    del.addEventListener('click', function () { S.refs.splice(i, 1); snapshot(); renderRefs(); update(); });
+    li.appendChild(pin); li.appendChild(inp); li.appendChild(del); li.appendChild(msg);
+    ul.appendChild(li);
+  });
+}
+
+/* ---------- georeference + output ---------- */
+var current = { tr: null, kml: '' };
+function update() {
+  updateSel();
+  var hasPage = S.page >= 0, hasPoly = S.polys.length > 0;
+  var tr = null, valid = S.refs.filter(function (r) { return r.lat != null; });
+  if (valid.length >= 2) { tr = Core.georef(S.refs); if (tr && tr.error) tr = null; }
+  current.tr = tr;
+  // per-point messages
+  var vi = 0;
+  S.refs.forEach(function (r, i) {
+    var m = $('refmsg' + i); if (!m) return;
+    var t = '', cls = '';
+    if (r.lat == null) { t = r.text ? 'These are not coordinates. Copy them from Google Maps as two numbers.' : 'Waiting for coordinates.'; cls = r.text ? 'bad' : ''; }
+    else if (tr && tr.checkable) {
+      var res = tr.residuals[vi];
+      t = 'Off by about ' + Math.round(res) + ' m'; cls = res > 40 ? 'bad' : res > 15 ? 'warn' : '';
+    } else t = r.lat.toFixed(5) + ', ' + r.lng.toFixed(5);
+    if (r.lat != null) vi++;
+    m.textContent = t; m.className = 'msg' + (cls ? ' ' + cls : '');
+  });
+  // overall status
+  var gs = $('geoStatus');
+  if (!hasPage) note(gs, '');
+  else if (valid.length < 2) note(gs, valid.length ? 'Add one more point with coordinates.' : 'Add at least two points. Three or more lets the tool check them against each other.');
+  else if (!tr) note(gs, 'Two points are at the same spot on the order. Move one of them.', 'bad');
+  else if (!tr.checkable) note(gs, 'Placed using two points (' + tr.scale.toFixed(1) + ' m per image pixel). Add a third point so mistakes show up.', 'warn');
+  else {
+    var worst = Math.max.apply(null, tr.residuals);
+    var how = tr.method === 'affine' ? 'Fitted with stretch and skew correction from ' + tr.n + ' points.' : 'Fitted from ' + tr.n + ' points.';
+    if (worst <= 15) note(gs, how + ' The points agree to within ' + Math.round(worst) + ' m.', 'ok');
+    else if (worst <= 40) note(gs, how + ' The points agree only roughly (up to ' + Math.round(worst) + ' m). Check the worst one.', 'warn');
+    else note(gs, how + ' The points disagree by up to ' + Math.round(worst) + ' m. One is probably on the wrong spot or has the wrong coordinates.', 'bad');
+    if (tr.aniso > 1.15) note(gs, gs.textContent + ' The fit stretches the map unevenly, which usually means a misplaced point.', 'warn');
+  }
+  renderAreas(tr);
+  // steps
+  $('s2').classList.toggle('idle', !hasPage); $('s3').classList.toggle('idle', !hasPage); $('s4').classList.toggle('idle', !(hasPoly && tr)); $('s5').classList.toggle('idle', !(hasPoly && tr)); $('s6').classList.toggle('idle', !(hasPoly && tr));
+  $('s1').classList.toggle('done', hasPage); $('s2').classList.toggle('done', hasPoly); $('s3').classList.toggle('done', !!tr);
+  // output
+  var ready = hasPoly && !!tr;
+  ['bCsv', 'bZip', 'bCopy'].forEach(function (id) { $(id).disabled = !ready; });
+  $('saveRow').hidden = !(caps.downloads || standalone);
+  var sum = $('summary');
+  if (ready) {
+    var tot = S.polys.reduce(function (s, p) { return s + Core.areaM2(p, tr); }, 0);
+    sum.textContent = 'Total area about ' + fmtArea(tot) + '.';
+    current.kml = Core.kml(S.polys, tr, meta());
+    $('kmlText').value = current.kml;
+    var all = [].concat.apply([], S.polys), cx = 0, cy = 0;
+    all.forEach(function (q) { cx += q.x; cy += q.y; });
+    var c = tr.toLatLng(cx / all.length, cy / all.length);
+    var gm = $('gmLink'); gm.hidden = false;
+    gm.href = 'https://www.google.com/maps/search/?api=1&query=' + c.lat.toFixed(6) + '%2C' + c.lng.toFixed(6);
+  } else {
+    sum.textContent = hasPoly ? 'Add reference points to place the outline on the map.' : (hasPage ? 'Find or draw the area first.' : '');
+    current.kml = ''; $('kmlText').value = ''; $('gmLink').hidden = true;
+  }
+  draw();
+}
+function meta() {
+  return { name: $('name').value.trim() || S.fileName || 'Closed area', description: $('desc').value.trim(), shade: $('shade').checked };
+}
+$('name').addEventListener('input', function () { S.nameTouched = true; update(); });
+$('desc').addEventListener('input', function () { S.descTouched = true; update(); });
+$('shade').addEventListener('change', update);
+
+function fileBase() { return (meta().name.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)) || 'closed-area'; }
+async function save(filename, data, label) {
+  var sn = $('saveNote');
+  if (standalone) {
+    var url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/plain' }));
+    var a = document.createElement('a'); a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+    note(sn, label + ' saved to your downloads.');
+    return;
+  }
+  if (!caps.downloads) { note(sn, 'Saving files is not available here. Use Copy KML instead.', 'bad'); return; }
+  try {
+    await caps.downloads.save({ filename: filename, data: data });
+    note(sn, label + ' saved.');
+  } catch (err) {
+    var c = err && err.code;
+    if (c === 'declined') note(sn, '');
+    else if (c === 'rate_limited') note(sn, 'A save is already waiting for your answer. Try again in a moment.');
+    else if (c === 'host_unavailable') note(sn, 'This app cannot save files. Open this page in a browser, or use Copy KML.');
+    else note(sn, 'The file could not be saved here. Use Copy KML instead.');
+  }
+}
+$('bCsv').addEventListener('click', function () {
+  if (!current.tr) return;
+  save(fileBase() + '.csv', Core.csv(S.polys, current.tr, meta()), 'CSV');
+});
+$('bZip').addEventListener('click', function () {
+  if (!current.tr) return;
+  if (standalone) { save(fileBase() + '.kml', new Blob([Core.kml(S.polys, current.tr, meta())], { type: 'application/vnd.google-earth.kml+xml' }), 'KML'); return; }
+  var enc = new TextEncoder();
+  var z = Core.zip1(enc.encode(fileBase() + '.kml'), enc.encode(Core.kml(S.polys, current.tr, meta())));
+  save(fileBase() + '.zip', new Blob([z], { type: 'application/zip' }), 'Zipped KML');
+});
+$('bCopy').addEventListener('click', async function () {
+  var sn = $('saveNote');
+  try { await navigator.clipboard.writeText(current.kml); note(sn, 'KML copied. Paste it into a text file ending in .kml.'); }
+  catch (e) {
+    var d = $('kmlText').closest('details'); d.open = true; $('kmlText').focus(); $('kmlText').select();
+    note(sn, 'Copying is blocked here. The KML text is selected below; copy it with Ctrl+C or Cmd+C.');
+  }
+});
+
+/* ---------- read name and dates with Claude ---------- */
+function hasHebrew(s) { return /[\u0590-\u05FF]/.test(s || ''); }
+$('bReadOrder').addEventListener('click', async function () {
+  if (!caps.sample || S.page < 0) return;
+  var btn = $('bReadOrder'), rn = $('readNote');
+  btn.disabled = true; note(rn, 'Reading the order…');
+  try {
+    var order = [S.page].concat(S.pages.map(function (_, i) { return i; }).filter(function (i) { return i !== S.page; })).slice(0, 4);
+    var images = [];
+    for (var j = 0; j < order.length; j++) images.push(await pageJpeg(S.pages[order[j]].canvas));
+    var prompt = 'These images are pages of a military order declaring an area closed (it may be in Hebrew). ' +
+      'Return only a JSON object with these keys: "name": the order\'s own title as printed, for example the declaration title including the quoted area name and year; ' +
+      '"signed": the date it was signed as printed (prefer the Gregorian date), or null; ' +
+      '"valid_until": the date the order expires as printed, or null; ' +
+      '"signed_by": the signer\'s rank or role as printed, or null. Keep the document\'s language. No other text.';
+    var res = await caps.sample.json(prompt, { images: images, modelTier: 'default' });
+    if (!res || typeof res !== 'object') throw { code: 'empty' };
+    var nm = typeof res.name === 'string' ? res.name.trim() : '';
+    if (nm) { $('name').value = nm; S.nameTouched = true; }
+    var he = hasHebrew(nm), parts = [];
+    if (res.signed) parts.push((he ? 'נחתם: ' : 'Signed: ') + res.signed + (res.signed_by ? (he ? ', ע"י ' : ' by ') + res.signed_by : ''));
+    if (res.valid_until) parts.push((he ? 'בתוקף עד: ' : 'Valid until: ') + res.valid_until);
+    parts.push(he ? 'הגבול שורטט מהמפה המצורפת להכרזה ומיקומו משוער.' : 'Boundary traced from the map attached to the order; approximate.');
+    $('desc').value = parts.join('. ').replace(/\.\./g, '.'); S.descTouched = true;
+    note(rn, 'Filled in from the order. Check them against the document.');
+    update();
+  } catch (err) {
+    var c = err && err.code;
+    if (c === 'not_granted') { btn.hidden = true; note(rn, ''); }
+    else if (c === 'rate_limited') note(rn, 'Too many requests just now. Try again in a minute.');
+    else note(rn, 'The name and dates could not be read. Type them in instead.');
+  } finally { btn.disabled = false; }
+});
+function pageJpeg(canvas) {
+  var k = Math.min(1, 1600 / Math.max(canvas.width, canvas.height));
+  var c = document.createElement('canvas'); c.width = Math.round(canvas.width * k); c.height = Math.round(canvas.height * k);
+  c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height);
+  return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej({ code: 'image' }); }, 'image/jpeg', 0.85); });
+}
+
+/* ---------- capabilities ---------- */
+(async function () {
+  if (!window.claude || !window.claude.use) { update(); return; }
+  try { caps.downloads = await window.claude.use('downloads'); } catch (e) { caps.downloads = null; }
+  try { caps.sample = await window.claude.use('sample'); } catch (e) { caps.sample = null; }
+  $('bReadOrder').hidden = !caps.sample;
+  update();
+})();
+
+/* ---------- device and browser ---------- */
+var OSN = { windows: 'Windows', mac: 'Mac', android: 'Android', iphone: 'iPhone' };
+var BR = {
+  windows: [['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox']],
+  mac: [['safari', 'Safari'], ['chrome', 'Chrome'], ['firefox', 'Firefox']],
+  android: [['chrome', 'Chrome'], ['samsung', 'Samsung Internet'], ['firefox', 'Firefox']],
+  iphone: [['safari', 'Safari'], ['chrome', 'Chrome']]
+};
+function guessDevice() {
+  var ua = navigator.userAgent || '', os, br;
+  if (/android/i.test(ua)) os = 'android';
+  else if (/iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) os = 'iphone';
+  else if (/mac/i.test(ua)) os = 'mac'; else os = 'windows';
+  if (/SamsungBrowser/i.test(ua)) br = 'samsung';
+  else if (/Edg\//.test(ua)) br = 'edge';
+  else if (/Firefox|FxiOS/i.test(ua)) br = 'firefox';
+  else if (/CriOS|Chrome/i.test(ua)) br = 'chrome';
+  else br = 'safari';
+  if (!BR[os].some(function (b) { return b[0] === br; })) br = BR[os][0][0];
+  return { os: os, br: br };
+}
+var dev = null, pick = null;
+try { dev = JSON.parse(localStorage.getItem('cotm-device') || 'null'); } catch (e) { dev = null; }
+if (!dev || !BR[dev.os] || !BR[dev.os].some(function (b) { return b[0] === dev.br; })) dev = null;
+function applyDevice() {
+  var d = dev || guessDevice();
+  document.querySelectorAll('[data-os],[data-br]').forEach(function (el) {
+    var o = el.getAttribute('data-os'), b = el.getAttribute('data-br');
+    el.hidden = (o && o.split(' ').indexOf(d.os) < 0) || (b && b.split(' ').indexOf(d.br) < 0);
+  });
+  var bn = BR[d.os].filter(function (b) { return b[0] === d.br; })[0];
+  $('devName').textContent = OSN[d.os] + ' · ' + (bn ? bn[1] : '');
+  document.querySelectorAll('.hdev').forEach(function (h) { h.textContent = 'on ' + OSN[d.os]; });
+}
+function renderSetup() {
+  [].forEach.call($('osSeg').children, function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-v') === pick.os ? 'true' : 'false'); });
+  var seg = $('brSeg'); seg.innerHTML = '';
+  BR[pick.os].forEach(function (x) {
+    var b = document.createElement('button'); b.type = 'button'; b.textContent = x[1];
+    b.setAttribute('aria-pressed', x[0] === pick.br ? 'true' : 'false');
+    b.addEventListener('click', function () { pick.br = x[0]; renderSetup(); });
+    seg.appendChild(b);
+  });
+}
+function openSetup() {
+  pick = JSON.parse(JSON.stringify(dev || guessDevice()));
+  renderSetup(); $('setup').hidden = false;
+  var on = $('osSeg').querySelector('[aria-pressed="true"]'); if (on) on.focus();
+}
+[].forEach.call($('osSeg').children, function (b) {
+  b.addEventListener('click', function () {
+    pick.os = b.getAttribute('data-v');
+    if (!BR[pick.os].some(function (x) { return x[0] === pick.br; })) pick.br = BR[pick.os][0][0];
+    renderSetup();
+  });
+});
+$('bStart').addEventListener('click', function () {
+  dev = pick; try { localStorage.setItem('cotm-device', JSON.stringify(dev)); } catch (e) {}
+  $('setup').hidden = true; applyDevice(); $('bDevice').focus();
+});
+$('setup').addEventListener('keydown', function (e) { if (e.key === 'Escape' && dev) { $('setup').hidden = true; } });
+$('bDevice').addEventListener('click', openSetup);
+applyDevice();
+if (!dev) openSetup();
+
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+new MutationObserver(draw).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+setMode('edit'); update();
+})();
+</script>
+</body>
+</html>
