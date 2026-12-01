@@ -154,7 +154,7 @@ a{color:var(--ref)}
           <p><b>PDF from WhatsApp:</b> open it in WhatsApp, tap the share button, then <b>Save to Files</b>. Then use <b>Choose File</b>.</p>
           <p><b>Photo from WhatsApp:</b> open it, tap the share button, then <b>Save</b>. Then use <b>Photo Library</b>.</p>
         </div>
-        <p>A photo of the order should be taken straight on, not at an angle.</p>
+        <p>A photo of the order should be taken straight on, not at an angle. For a screenshot, first zoom in so the map fills the screen: the more detail, the better the outline and the automatic placement.</p>
       </div></details>
     </section>
 
@@ -211,7 +211,10 @@ a{color:var(--ref)}
           <input type="text" id="autoWhere" dir="auto" placeholder="e.g. Taybeh, Ramallah" aria-label="Village, area or coordinates">
           <button id="bFind" type="button">Find automatically</button>
         </div>
-        <div class="row" style="margin-top:8px"><button id="bAlign" type="button">Line up by hand on the satellite image</button></div>
+        <div class="row" style="margin-top:8px">
+          <button id="bOnePoint" type="button">Help it with one point</button>
+          <button id="bAlign" type="button">Line up by hand</button>
+        </div>
         <div class="status" id="autoStatus" hidden></div>
         <div class="choices" id="autoChoices" hidden></div>
         <label class="row" id="satRow" style="margin:8px 0 12px;font-size:14px;gap:6px" hidden><input type="checkbox" id="showSat"> Show the satellite image over the order</label>
@@ -301,7 +304,7 @@ a{color:var(--ref)}
       </div></details>
       <div class="row" id="newEnd" style="margin-top:16px" hidden><button type="button" class="bNew primary">Done – start a new order</button></div>
     </section>
-    <p class="ver">Version 11 · 1 Dec 2026</p>
+    <p class="ver">Version 13 · 1 Dec 2026</p>
   </aside>
 
   <main class="work" id="work">
@@ -326,6 +329,9 @@ a{color:var(--ref)}
       <button id="aFade" type="button">See-through</button>
       <button id="aDone" type="button" class="primary">Done</button>
       <button id="aCancel" type="button">Cancel</button>
+    </div>
+    <div class="tools" id="pickTools" hidden>
+      <button id="pCancel" type="button">Cancel</button>
     </div>
     <div class="zoom" id="zoomBox" hidden>
       <button id="zOut" aria-label="Zoom out">−</button>
@@ -943,9 +949,24 @@ var Match = (function () {
     return { A: best, inliers: bestIn };
   }
   // order: gray image of the map area; sat: gray mosaic. Returns order->sat similarity.
-  function match(cv, order, sat, opts) {
+  // Inliers must come from a plausible map scale and cover a fair part of the order's map;
+  // otherwise a cluster of chance matches can look like agreement.
+  function plausible(res, src, order, satK) {
+    var sc = Math.hypot(res.A[0], res.A[3]) / satK;          // full-res satellite px per order px
+    if (sc < 0.1 || sc > 10) return false;
+    var xs = res.inliers.map(function (k) { return src[k][0]; }), ys = res.inliers.map(function (k) { return src[k][1]; });
+    var spread = Math.max((Math.max.apply(null, xs) - Math.min.apply(null, xs)) / order.w, (Math.max.apply(null, ys) - Math.min.apply(null, ys)) / order.h);
+    return spread >= 0.25;
+  }
+  function match(cv, order, sat0, opts) {
     opts = opts || {};
-    var fs = features(cv, sat, opts.satFeatures || 6000), bf = new cv.BFMatcher(cv.NORM_HAMMING, false), best = null;
+    var bf = new cv.BFMatcher(cv.NORM_HAMMING, false), best = null;
+    // a low-resolution order (e.g. a phone screenshot of a whole page) matches better against
+    // a coarser copy of the satellite image, so try the satellite at full, half and third size
+    var satKs = opts.satScales || [1, 0.5, 0.34];
+    for (var si = 0; si < satKs.length; si++) {
+    var satK = satKs[si], sat = satK === 1 ? sat0 : resizeGray(sat0, satK);
+    var fs = features(cv, sat, opts.satFeatures || 6000);
     var widths = opts.widths || [350, 550, 850];
     for (var wi = 0; wi < widths.length; wi++) {
       var k = Math.min(1.5, widths[wi] / order.w), og = resizeGray(order, k), fo = features(cv, og, opts.orderFeatures || 3000);
@@ -959,13 +980,78 @@ var Match = (function () {
       }
       mv.delete(); fo.des.delete();
       var res = ransac(src, dst, opts.thr || 5, 3000);
-      if (opts.debug) opts.debug(widths[wi], src.length, res ? res.inliers.length : 0, res && Math.hypot(res.A[0], res.A[3]));
-      if (res && (!best || res.inliers.length > best.inliers.length)) { res.src = src; res.dst = dst; best = res; }
+      if (res && !plausible(res, src, order, satK)) res = null;
+      if (opts.debug) opts.debug(satK, widths[wi], src.length, res ? res.inliers.length : 0, res && Math.hypot(res.A[0], res.A[3]) / satK);
+      if (res && (!best || res.inliers.length > best.inliers.length)) {
+        // express everything in full-resolution satellite px
+        res.A = res.A.map(function (v) { return v / satK; });
+        res.dst = dst.map(function (d) { return [d[0] / satK, d[1] / satK]; }); res.src = src; best = res;
+      }
     }
-    bf.delete(); fs.des.delete();
+    fs.des.delete();
+    }
+    bf.delete();
     return best;
   }
-  return { match: match, ap: ap, simLS: simLS };
+
+  // With one known pair of points (P on the order <-> Q on the satellite image, Q accurate to
+  // about tol satellite px), every single feature match proposes a whole transform. A hypothesis
+  // is kept only if it maps P to within tol of Q, so chance matches are very unlikely to agree.
+  function matchAnchored(cv, order, sat0, P, Q, tol, opts) {
+    opts = opts || {};
+    var bf = new cv.BFMatcher(cv.NORM_HAMMING, false), best = null;
+    var satKs = opts.satScales || [1, 0.5, 0.34], widths = opts.widths || [350, 550, 850, 1200], thr = opts.thr || 5;
+    for (var si = 0; si < satKs.length; si++) {
+      var satK = satKs[si], sat = satK === 1 ? sat0 : resizeGray(sat0, satK);
+      var fs = features(cv, sat, opts.satFeatures || 8000);
+      var Qs = [Q[0] * satK, Q[1] * satK], tolS = Math.max(4, tol * satK);
+      for (var wi = 0; wi < widths.length; wi++) {
+        var k = Math.min(1.5, widths[wi] / order.w), og = resizeGray(order, k), fo = features(cv, og, opts.orderFeatures || 4000);
+        if (fo.des.rows < 5) { fo.des.delete(); continue; }
+        var mv = new cv.DMatchVectorVector(); bf.knnMatch(fo.des, fs.des, mv, 2);
+        var src = [], dst = [];
+        for (var i = 0; i < mv.size(); i++) {
+          var pr = mv.get(i); if (pr.size() < 2) continue;
+          var m1 = pr.get(0), m2 = pr.get(1);
+          if (m1.distance < 0.9 * m2.distance) { var a = fo.pts[m1.queryIdx]; src.push([a[0] / k, a[1] / k]); dst.push(fs.pts[m1.trainIdx]); }
+        }
+        mv.delete(); fo.des.delete();
+        var n = src.length, bestIn = null;
+        for (var h = 0; h < n; h++) {
+          var dP = Math.hypot(src[h][0] - P[0], src[h][1] - P[1]);
+          if (dP < 0.05 * Math.max(order.w, order.h)) continue;           // too close to the anchor to fix scale and turn
+          var A = simLS([P, src[h]], [Qs, dst[h]]); if (!A) continue;
+          var sc = Math.hypot(A[0], A[3]) / satK; if (sc < (opts.minScale || 0.1) || sc > (opts.maxScale || 10)) continue;
+          if (Math.abs(Math.atan2(A[3], A[0])) > 0.35) continue;           // maps are north-up: allow about 20 degrees
+          var inl = [];
+          var cnt = Math.min(tolS, 15);
+          for (var j = 0; j < n; j++) { var q = ap(A, src[j][0], src[j][1]); if (Math.hypot(q[0] - dst[j][0], q[1] - dst[j][1]) <= cnt) inl.push(j); }
+          if (!bestIn || inl.length > bestIn.length) bestIn = inl;
+        }
+        if (!bestIn || bestIn.length < 3) continue;
+        // refine on the agreeing features alone (the anchor is only approximate), with a tighter threshold
+        var A2 = simLS(bestIn.map(function (j) { return src[j]; }), bestIn.map(function (j) { return dst[j]; }));
+        for (var it = 0; it < 3 && A2; it++) {
+          var inl2 = [];
+          for (var j2 = 0; j2 < n; j2++) { var q2 = ap(A2, src[j2][0], src[j2][1]); if (Math.hypot(q2[0] - dst[j2][0], q2[1] - dst[j2][1]) <= thr) inl2.push(j2); }
+          if (inl2.length < 3) { A2 = null; break; }
+          bestIn = inl2; A2 = simLS(inl2.map(function (j) { return src[j]; }), inl2.map(function (j) { return dst[j]; }));
+        }
+        if (!A2) continue;
+        var qa = ap(A2, P[0], P[1]); if (Math.hypot(qa[0] - Qs[0], qa[1] - Qs[1]) > tolS * 1.5) continue;
+        var res = { A: A2, inliers: bestIn };
+        if (!plausible(res, src, order, satK)) continue;
+        if (opts.debug) opts.debug(satK, widths[wi], n, bestIn.length);
+        if (!best || bestIn.length > best.inliers.length) {
+          best = { A: A2.map(function (v) { return v / satK; }), inliers: bestIn, src: src, dst: dst.map(function (d) { return [d[0] / satK, d[1] / satK]; }) };
+        }
+      }
+      fs.des.delete();
+    }
+    bf.delete();
+    return best;
+  }
+  return { match: match, matchAnchored: matchAnchored, ap: ap, simLS: simLS };
 })();
 /* ==== END MATCH ==== */
 
@@ -1040,7 +1126,7 @@ async function loadFile(file) {
   } catch (err) {
     var msg = (err && err.message) || 'This file could not be opened.';
     var det = (err && err.details) || (err && err.name && err.name !== 'Error' ? err.name : '');
-    note(fn, msg + ' [v11' + (det ? ' · ' + det : '') + ']', 'bad');
+    note(fn, msg + ' [v13' + (det ? ' · ' + det : '') + ']', 'bad');
   }
 }
 // Some in-app viewers (e.g. a page opened from WhatsApp or Files on iPhone) block
@@ -1186,6 +1272,10 @@ function sizeCanvas() {
 }
 new ResizeObserver(function () { var oldW = cw, oldH = ch; sizeCanvas(); if (S.page >= 0 && oldW && (Math.abs(oldW - cw) > 1 || Math.abs(oldH - ch) > 1)) { S.v.tx += (cw - oldW) / 2; S.v.ty += (ch - oldH) / 2; draw(); } }).observe(work);
 function fit() {
+  if (S.mode === 'pickSat' && S.pick && S.pick.mos) {
+    var mc = S.pick.mos.canvas, mppS = S.pick.mpp, sv = Math.min(cw, ch - 60) / (2500 / mppS);
+    S.v.s = sv; S.v.tx = cw / 2 - mc.width / 2 * sv; S.v.ty = 30 + ch / 2 - mc.height / 2 * sv; draw(); return;
+  }
   var p = S.pages[S.page]; if (!p) return;
   var target = null;
   var all = [].concat.apply([], S.polys);
@@ -1220,6 +1310,7 @@ function draw() {
   var p = S.pages[S.page]; if (!p) return;
   ctx.setTransform(dpr * S.v.s, 0, 0, dpr * S.v.s, dpr * S.v.tx, dpr * S.v.ty);
   ctx.imageSmoothingQuality = 'high';
+  if (S.mode === 'pickSat' && S.pick && S.pick.mos) { drawPickSat(); return; }
   ctx.drawImage(p.canvas, 0, 0);
   if (S.sat && S.sat.page === S.page && $('showSat').checked) {
     var M = S.sat.M;
@@ -1234,6 +1325,8 @@ function draw() {
   }
   var red = css('--red'), ref = css('--ref'), ink = css('--ink');
   var editing = S.mode === 'edit';
+  // the point marked on the order for "help it with one point"
+  if (S.pick && S.pick.P && (S.mode === 'align' || S.mode === 'pickSat' || S.mode === 'edit' && S.pick.show)) drawMark(toS(S.pick.P), '#ff8a00');
   // search box
   var bx = S.boxDraft || S.box;
   if (bx) {
@@ -1301,15 +1394,19 @@ var hints = {
   ref: 'Click the exact spot on the order for this reference point.',
   draw: 'Click to place corners. Click the first corner to close the area. Esc cancels.',
   box: 'Drag a box around the map. Only markings inside it will be used.',
+  pickOrder: 'Tap a spot you can recognise on the order’s map: a road junction, a building, a bend in a wadi. Zoom in for precision.',
+  pickSat: 'Now tap the same spot on the satellite image. Drag to move around, pinch or scroll to zoom. Up to 100 m off is fine.',
   align: 'Drag the satellite image until its roads and buildings lie on the order’s map. Use Smaller, Bigger and the turn buttons (hold to repeat); pinch or scroll to zoom the view.'
 };
 function setMode(m) {
+  if (S.mode === 'pickSat' && m !== 'pickSat' && S.vPage) { S.v = S.vPage; S.vPage = null; }
   S.mode = m; if (m !== 'draw') S.draw = [];
   [['tEdit', 'edit'], ['tRef', 'ref'], ['tDraw', 'draw'], ['tBox', 'box']].forEach(function (x) { $(x[0]).classList.toggle('pressed', x[1] === m); });
   $('bDraw').classList.toggle('pressed', m === 'draw'); $('bBox').classList.toggle('pressed', m === 'box'); $('bAddRef').classList.toggle('pressed', m === 'ref');
   $('hint').textContent = S.page >= 0 ? hints[m] : '';
   cv.style.cursor = m === 'edit' || m === 'align' ? 'grab' : 'crosshair';
-  if (S.page >= 0) { $('tools').hidden = m === 'align'; $('alignTools').hidden = m !== 'align'; }
+  if (m === 'pickSat') fit();
+  if (S.page >= 0) { $('tools').hidden = m === 'align' || m === 'pickOrder' || m === 'pickSat'; $('alignTools').hidden = m !== 'align'; $('pickTools').hidden = !(m === 'pickOrder' || m === 'pickSat'); }
   draw();
 }
 $('tEdit').addEventListener('click', function () { setMode('edit'); });
@@ -1419,6 +1516,8 @@ cv.addEventListener('wheel', function (e) {
 }, { passive: false });
 
 function click(ip, p) {
+  if (S.mode === 'pickOrder') { S.pick.P = ip; S.vPage = { s: S.v.s, tx: S.v.tx, ty: S.v.ty }; setMode('pickSat'); note($('autoStatus'), 'Step 2 of 2: tap the same spot on the satellite image. Up to 100 m off is fine.'); return; }
+  if (S.mode === 'pickSat') { S.pick.Q = ip; setMode('edit'); S.pick.show = true; finishPick(); return; }
   if (S.mode === 'edit') { if (S.sel) { S.sel = null; updateSel(); } return; }
   if (S.mode === 'ref') {
     S.refs.push({ x: ip.x, y: ip.y, lat: null, lng: null, text: '' });
@@ -1515,6 +1614,8 @@ function update() {
     var m = $('refmsg' + i); if (!m) return;
     var t = '', cls = '';
     if (r.lat == null) { t = !r.text ? 'Waiting for coordinates.' : r.err === 'grid' ? 'These look like grid numbers, but not the Israeli grid (ITM), whose numbers are about 100,000–350,000 and 350,000–850,000.' : 'These are not coordinates. Copy them from Google Maps as two numbers, or type the map’s grid numbers.'; cls = r.text ? 'bad' : ''; }
+    else if (r.matched) t = 'From the automatic match';
+    else if (r.hand) t = 'From lining up by hand';
     else if (tr && tr.checkable) {
       var res = tr.residuals[vi];
       t = 'Off by about ' + Math.round(res) + ' m'; cls = res > 40 ? 'bad' : res > 15 ? 'warn' : '';
@@ -1527,6 +1628,7 @@ function update() {
   if (!hasPage) note(gs, '');
   else if (valid.length < 2) note(gs, valid.length ? 'Add one more point with coordinates.' : 'Add at least two points. Three or more lets the tool check them against each other.');
   else if (!tr) note(gs, 'Two points are at the same spot on the order. Move one of them.', 'bad');
+  else if (S.matchInfo && S.refs.filter(function (r) { return r.lat != null; }).every(function (r) { return r.matched; })) note(gs, 'Placed automatically from ' + S.matchInfo.n + ' matching features, which agree with each other to about ' + Math.max(1, Math.round(S.matchInfo.rms)) + ' m on average. Check with the satellite image shown over the order.', S.matchInfo.rms <= 25 ? 'ok' : 'warn');
   else if (S.refs.filter(function (r) { return r.lat != null; }).every(function (r) { return r.hand; })) note(gs, 'Placed by lining up the satellite image by hand. The result is as accurate as the lining up: check it with the satellite image shown.', 'ok');
   else if (!tr.checkable) note(gs, 'Placed using two points (' + tr.scale.toFixed(1) + ' m per image pixel). Add a third point so mistakes show up.', 'warn');
   else {
@@ -1801,53 +1903,145 @@ function pickSpread(idx, src) {
   return out;
 }
 $('showSat').addEventListener('change', draw);
+// the part of the page holding the order's map (the panel with the outline, or the whole page)
+function orderCrop(p) {
+  var k = p.small.k, cx = p.small.w / 2, cy = p.small.h / 2;
+  if (S.polys.length) {
+    var all = [].concat.apply([], S.polys); cx = 0; cy = 0;
+    all.forEach(function (q) { cx += q.x * k; cy += q.y * k; }); cx /= all.length; cy /= all.length;
+  }
+  var pb = Core.panelBox(p.small, cx, cy);
+  var ox = Math.floor(pb.x0 / k), oy = Math.floor(pb.y0 / k);
+  return { ox: ox, oy: oy, ow: Math.min(p.w - ox, Math.ceil((pb.x1 - pb.x0) / k)), oh: Math.min(p.h - oy, Math.ceil((pb.y1 - pb.y0) / k)) };
+}
+var mosCache = {};
+async function getMosaic(text) {
+  if (mosCache[text]) return mosCache[text];
+  var st = $('autoStatus');
+  note(st, 'Finding the place (trying several spellings if needed)…');
+  var place = await findPlace(text);
+  note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
+  var mos = await satMosaic(place.lat, place.lng, 4500, 15);
+  mos.place = place; mos.mpp = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, mos.z);
+  mosCache = {}; mosCache[text] = mos;
+  return mos;
+}
+function outlineBox(crop) {
+  if (S.polys.length) {
+    var allp = [].concat.apply([], S.polys), pxs = allp.map(function (q) { return q.x; }), pys = allp.map(function (q) { return q.y; });
+    return { x0: Math.min.apply(null, pxs), x1: Math.max.apply(null, pxs), y0: Math.min.apply(null, pys), y1: Math.max.apply(null, pys) };
+  }
+  return { x0: crop.ox + crop.ow * 0.2, x1: crop.ox + crop.ow * 0.8, y0: crop.oy + crop.oh * 0.2, y1: crop.oy + crop.oh * 0.8 };
+}
+// res.A maps crop px -> mosaic px. Reference points come from the fit over all agreeing
+// features (averaging out their scatter), at the corners and centre of the outline.
+function applyMatch(res, mos, crop, text) {
+  var se = 0;
+  res.inliers.forEach(function (kk) { var q = Match.ap(res.A, res.src[kk][0], res.src[kk][1]); se += Math.pow(q[0] - res.dst[kk][0], 2) + Math.pow(q[1] - res.dst[kk][1], 2); });
+  S.matchInfo = { n: res.inliers.length, rms: Math.sqrt(se / res.inliers.length) * mos.mpp };
+  var bb = outlineBox(crop);
+  S.refs = S.refs.filter(function (r) { return !r.auto; });
+  [[bb.x0, bb.y0], [bb.x1, bb.y0], [bb.x0, bb.y1], [bb.x1, bb.y1], [(bb.x0 + bb.x1) / 2, (bb.y0 + bb.y1) / 2]].forEach(function (pt) {
+    var q = Match.ap(res.A, pt[0] - crop.ox, pt[1] - crop.oy), ll = pxLatLng(mos.x0 + q[0], mos.y0 + q[1], mos.z);
+    S.refs.push({ x: pt[0], y: pt[1], lat: ll.lat, lng: ll.lng, text: ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6), auto: true, matched: true });
+  });
+  var A = res.A, det = A[0] * A[0] + A[3] * A[3];
+  var inv = [A[0] / det, A[3] / det, -(A[0] * A[2] + A[3] * A[5]) / det, -A[3] / det, A[0] / det, (A[3] * A[2] - A[0] * A[5]) / det];
+  S.sat = { page: S.page, canvas: mos.canvas, M: [inv[0], inv[1], inv[2] + crop.ox, inv[3], inv[4], inv[5] + crop.oy], x0: mos.x0, y0: mos.y0, z: mos.z, place: text };
+  $('satRow').hidden = false; $('showSat').checked = true;
+  snapshot(); renderRefs(); update();
+}
 $('bFind').addEventListener('click', async function () {
   var st = $('autoStatus'), btn = $('bFind'), text = $('autoWhere').value.trim(), p = S.pages[S.page];
   if (!p) { note(st, 'Open the order first.', 'warn'); return; }
   if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
   btn.disabled = true;
   try {
-    note(st, 'Finding the place (trying several spellings if needed)…');
-    var place = await findPlace(text);
-    note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
-    var mos = await satMosaic(place.lat, place.lng, 4500, 15);
+    var mos = await getMosaic(text);
     note(st, 'Loading the matching engine (about 11 MB, first time only)…');
     var cv = await loadCv();
     note(st, 'Comparing the order’s map with the satellite image…');
     await new Promise(function (r) { setTimeout(r, 30); });
-    // the order's map: the panel holding the outline (or the whole page)
-    var k = p.small.k, cx = p.small.w / 2, cy = p.small.h / 2;
-    if (S.polys.length) {
-      var all = [].concat.apply([], S.polys); cx = 0; cy = 0;
-      all.forEach(function (q) { cx += q.x * k; cy += q.y * k; }); cx /= all.length; cy /= all.length;
-    }
-    var pb = Core.panelBox(p.small, cx, cy);
-    var ox = Math.floor(pb.x0 / k), oy = Math.floor(pb.y0 / k), ow = Math.min(p.w - ox, Math.ceil((pb.x1 - pb.x0) / k)), oh = Math.min(p.h - oy, Math.ceil((pb.y1 - pb.y0) / k));
-    var order = grayOf(p.canvas, ox, oy, ow, oh), sat = grayOf(mos.canvas, 0, 0, mos.canvas.width, mos.canvas.height);
-    var res = Match.match(cv, order, sat, { widths: [350, 550, 850, 1200] });
-    if (!res || res.inliers.length < 12) throw new Error('The map could not be matched to the satellite image' + (res ? ' (only ' + res.inliers.length + ' matching features)' : '') + '. Check the place, or use “Line up by hand on the satellite image”.');
-    // reference points from well-spread matching features
-    S.refs = S.refs.filter(function (r) { return !r.auto; });
-    pickSpread(res.inliers, res.src).forEach(function (kk) {
-      var ll = pxLatLng(mos.x0 + res.dst[kk][0], mos.y0 + res.dst[kk][1], mos.z);
-      S.refs.push({ x: ox + res.src[kk][0], y: oy + res.src[kk][1], lat: ll.lat, lng: ll.lng, text: ll.lat.toFixed(6) + ', ' + ll.lng.toFixed(6), auto: true });
-    });
-    // satellite overlay: mosaic px -> page px
-    var A = res.A, det = A[0] * A[0] + A[3] * A[3];
-    var inv = [A[0] / det, A[3] / det, -(A[0] * A[2] + A[3] * A[5]) / det, -A[3] / det, A[0] / det, (A[3] * A[2] - A[0] * A[5]) / det];
-    S.sat = { page: S.page, canvas: mos.canvas, M: [inv[0], inv[1], inv[2] + ox, inv[3], inv[4], inv[5] + oy] };
-    $('satRow').hidden = false; $('showSat').checked = true;
-    snapshot(); renderRefs(); update();
-    S.sat.x0 = mos.x0; S.sat.y0 = mos.y0; S.sat.z = mos.z; S.sat.place = text;
+    var crop = orderCrop(p);
+    var res = Match.match(cv, grayOf(p.canvas, crop.ox, crop.oy, crop.ow, crop.oh), grayOf(mos.canvas, 0, 0, mos.canvas.width, mos.canvas.height), { widths: [350, 550, 850, 1200] });
+    if (!res || res.inliers.length < 10) throw new Error('The map could not be matched on its own' + (res ? ' (only ' + res.inliers.length + ' matching features)' : '') + '. Press “Help it with one point” and mark one spot on the order and on the satellite image.');
+    applyMatch(res, mos, crop, text);
     note(st, 'Matched, with ' + res.inliers.length + ' features agreeing. The satellite image is now shown over the order: check that roads and buildings line up, then turn it off.', 'ok');
   } catch (err) {
     note(st, (err && err.message) || 'Automatic placement failed. Place points by hand.', 'bad');
   } finally { btn.disabled = false; }
 });
+/* ---------- help it with one point ---------- */
+$('bOnePoint').addEventListener('click', async function () {
+  var st = $('autoStatus'), btn = $('bOnePoint'), text = $('autoWhere').value.trim(), p = S.pages[S.page];
+  if (!p) { note(st, 'Open the order first.', 'warn'); return; }
+  if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
+  btn.disabled = true;
+  try {
+    var mos = await getMosaic(text);
+    S.pick = { mos: mos, mpp: mos.mpp, text: text, P: null, Q: null };
+    note(st, 'Step 1 of 2: tap a spot you can recognise on the order’s map.');
+    setMode('pickOrder');
+    if (window.matchMedia('(max-width:820px)').matches) work.scrollIntoView({ behavior: 'smooth' });
+  } catch (err) {
+    note(st, (err && err.message) || 'The satellite image could not be loaded.', 'bad');
+  } finally { btn.disabled = false; }
+});
+$('pCancel').addEventListener('click', function () { if (S.pick) S.pick.P = null; setMode('edit'); note($('autoStatus'), ''); });
+function drawMark(q, col) {
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.9)';
+  ctx.beginPath(); ctx.arc(q.x, q.y, 10, 0, 7); ctx.moveTo(q.x - 18, q.y); ctx.lineTo(q.x + 18, q.y); ctx.moveTo(q.x, q.y - 18); ctx.lineTo(q.x, q.y + 18); ctx.stroke();
+  ctx.lineWidth = 1.8; ctx.strokeStyle = col; ctx.stroke();
+}
+function drawPickSat() {
+  var pk = S.pick, p = S.pages[S.page];
+  ctx.drawImage(pk.mos.canvas, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (pk.Q) drawMark(toS(pk.Q), '#ff8a00');
+  // reminder of the spot marked on the order, in a corner
+  if (pk.P && p) {
+    var sz = Math.min(170, cw * 0.38), half = 60 / Math.max(0.2, S.vPage ? S.vPage.s : 1), x = cw - sz - 12, y = 64;
+    ctx.fillStyle = '#fff'; ctx.fillRect(x - 3, y - 3, sz + 6, sz + 26);
+    ctx.drawImage(p.canvas, pk.P.x - half, pk.P.y - half, 2 * half, 2 * half, x, y, sz, sz);
+    drawMark({ x: x + sz / 2, y: y + sz / 2 }, '#ff8a00');
+    ctx.fillStyle = '#222'; ctx.font = '12px ' + css('--font'); ctx.fillText('Your spot on the order', x + 4, y + sz + 16);
+  }
+  ctx.font = '11px ' + css('--font'); ctx.fillStyle = 'rgba(255,255,255,.85)';
+  var at = 'Imagery © Esri, Maxar, Earthstar Geographics', aw = ctx.measureText(at).width;
+  ctx.fillRect(cw - aw - 16, ch - 74, aw + 10, 17); ctx.fillStyle = '#222'; ctx.fillText(at, cw - aw - 11, ch - 61);
+}
+async function finishPick() {
+  var st = $('autoStatus'), pk = S.pick, p = S.pages[S.page], mos = pk.mos;
+  try {
+    note(st, 'Loading the matching engine (about 11 MB, first time only)…');
+    var cv = await loadCv();
+    note(st, 'Matching around your point…');
+    await new Promise(function (r) { setTimeout(r, 30); });
+    var crop = orderCrop(p);
+    var res = Match.matchAnchored(cv, grayOf(p.canvas, crop.ox, crop.oy, crop.ow, crop.oh), grayOf(mos.canvas, 0, 0, mos.canvas.width, mos.canvas.height),
+      [pk.P.x - crop.ox, pk.P.y - crop.oy], [pk.Q.x, pk.Q.y], 100 / mos.mpp, { widths: [350, 550, 850, 1200], minScale: 0.8 / mos.mpp, maxScale: 40 / mos.mpp });
+    if (res && res.inliers.length >= 8) {
+      applyMatch(res, mos, crop, pk.text);
+      var q = Match.ap(res.A, pk.P.x - crop.ox, pk.P.y - crop.oy), off = Math.hypot(q[0] - pk.Q.x, q[1] - pk.Q.y) * mos.mpp;
+      note(st, 'Matched around your point, with ' + res.inliers.length + ' features agreeing' + (off > 15 ? ' (your satellite point was about ' + Math.round(off) + ' m off and has been corrected)' : '') + '. Check the satellite image over the order.', 'ok');
+      pk.show = false; draw();
+      return;
+    }
+    throw new Error('weak');
+  } catch (err) {
+    var why = err && err.message && err.message !== 'weak' ? err.message + ' ' : 'The image could not be matched with confidence. ';
+    // fall back to lining up by hand, with the point already in place: only size and turn are left
+    var bb = outlineBox(orderCrop(p)), span = Math.max(bb.x1 - bb.x0, bb.y1 - bb.y0, 50), kk = span / (2000 / mos.mpp);
+    S.sat = { page: S.page, canvas: mos.canvas, M: [kk, 0, pk.P.x - kk * pk.Q.x, 0, kk, pk.P.y - kk * pk.Q.y], x0: mos.x0, y0: mos.y0, z: mos.z, place: pk.text, fresh: true };
+    S.alignPivot = { x: pk.P.x, y: pk.P.y };
+    note(st, why + 'Line it up by hand: your point is already in place. Use Smaller, Bigger and the turn buttons until roads and buildings match, then press Done.', 'warn');
+    startAlign();
+  }
+}
 
 /* ---------- line up by hand on the satellite image ---------- */
 var alignPrev = null;
-function satAbout() { return toI({ x: cw / 2, y: ch / 2 }); }
+function satAbout() { return S.alignPivot || toI({ x: cw / 2, y: ch / 2 }); }
 function satScale(f) {
   if (!S.sat) return; var M = S.sat.M, P = satAbout();
   S.sat.M = [M[0] * f, M[1] * f, P.x + f * (M[2] - P.x), M[3] * f, M[4] * f, P.y + f * (M[5] - P.y)]; draw();
@@ -1902,14 +2096,12 @@ $('aDone').addEventListener('click', function () {
 $('bAlign').addEventListener('click', async function () {
   var st = $('autoStatus'), btn = $('bAlign'), text = $('autoWhere').value.trim(), p = S.pages[S.page];
   if (!p) { note(st, 'Open the order first.', 'warn'); return; }
+  S.alignPivot = null;
   if (S.sat && S.sat.page === S.page && (!text || text === S.sat.place)) { note(st, ''); startAlign(); return; }
   if (!text) { note(st, 'Type the village or area first.', 'warn'); $('autoWhere').focus(); return; }
   btn.disabled = true;
   try {
-    note(st, 'Finding the place…');
-    var place = await findPlace(text);
-    note(st, 'Loading satellite imagery around ' + place.name.split(',').slice(0, 2).join(',') + '…');
-    var mos = await satMosaic(place.lat, place.lng, 4500, 15);
+    var mos = await getMosaic(text), place = mos.place;
     // first guess: the place sits at the middle of the outline, which is taken to be about 2 km across
     var cx = p.w / 2, cy = p.h / 2, span = Math.min(p.w, p.h) / 2;
     if (S.polys.length) {
